@@ -24,6 +24,18 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  pdftool:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: apps/server/pdf/requirements.txt
+      - run: pip install -r apps/server/pdf/requirements.txt
+      - run: python -m unittest apps/server/pdf/test_pdftool.py
+
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -38,3 +50,5 @@ jobs:
           done
           docker logs humanizer
           exit 1
+      - name: The PDF path works end to end in the image (pdf2docx, LibreOffice, check)
+        run: docker run --rm humanizer node --import tsx scripts/pdf-smoke.ts

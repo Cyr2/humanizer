@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { loadDocument, loadPasted, UnreadableError } from "../src/formats/index.ts";
-import { paragraphsOfPdfPage, rtfToText } from "../src/formats/plain.ts";
+import { rtfToText } from "../src/formats/plain.ts";
 import { redistribute } from "../src/formats/redistribute.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -156,20 +156,6 @@ describe("RTF", () => {
 
   it("refuses a file that only claims to be RTF", async () => {
     await expect(loadDocument("faux.rtf", bytes("bonjour"))).rejects.toBeInstanceOf(UnreadableError);
-  });
-});
-
-describe("PDF", () => {
-  it("joins lines into paragraphs and mends cut words", () => {
-    expect(paragraphsOfPdfPage("Une phrase qui conti-\nnue sur deux lignes.\nUn titre\n\nFin")).toEqual([
-      "Une phrase qui continue sur deux lignes.",
-      "Un titre",
-      "Fin",
-    ]);
-  });
-
-  it("refuses a broken PDF", async () => {
-    await expect(loadDocument("abime.pdf", bytes("%PDF-1.4 rien"))).rejects.toBeInstanceOf(UnreadableError);
   });
 });
 

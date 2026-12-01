@@ -1,5 +1,4 @@
 import { Document, Packer, Paragraph } from "docx";
-import { extractText, getDocumentProxy } from "unpdf";
 import { correctedName, decodeBytes, type Loaded, UnreadableError } from "./types.ts";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -21,42 +20,6 @@ function asNewFiles(name: string, paragraphs: string[], notice: string): Loaded 
       ];
     },
   };
-}
-
-/** A PDF's lines, joined back into paragraphs: a line that does not end a sentence goes on with the next one. */
-export function paragraphsOfPdfPage(page: string): string[] {
-  const out: string[] = [];
-  let current = "";
-  for (const raw of page.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) {
-      if (current) out.push(current);
-      current = "";
-      continue;
-    }
-    // A word cut at the end of the line ("inter-" then "national") is mended.
-    current = current.endsWith("-") ? current.slice(0, -1) + line : current ? `${current} ${line}` : line;
-    if (/[.!?:»"]$/.test(line)) {
-      out.push(current);
-      current = "";
-    }
-  }
-  if (current) out.push(current);
-  return out;
-}
-
-export async function loadPdf(name: string, data: Uint8Array): Promise<Loaded> {
-  let pages: string[];
-  try {
-    const pdf = await getDocumentProxy(data);
-    pages = (await extractText(pdf, { mergePages: false })).text;
-  } catch {
-    throw new UnreadableError("Ce PDF ne s'ouvre pas : il est peut-être abîmé ou protégé par un mot de passe.");
-  }
-  const paragraphs = pages.flatMap(paragraphsOfPdfPage);
-  if (!paragraphs.some((p) => /\p{L}/u.test(p)))
-    throw new UnreadableError("Ce PDF ne contient pas de texte lisible (c'est sans doute un scan).");
-  return asNewFiles(name, paragraphs, "La mise en page d'un PDF ne se réécrit pas : tu récupères un Word et un texte.");
 }
 
 const RTF_SKIP =
