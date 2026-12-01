@@ -1,6 +1,7 @@
 import { loadHtml } from "./html.ts";
 import { loadOffice } from "./office.ts";
-import { loadPdf, loadRtf } from "./plain.ts";
+import { loadPdf } from "./pdf.ts";
+import { loadRtf } from "./plain.ts";
 import { loadText } from "./text.ts";
 import { extensionOf, type Loaded, UnreadableError } from "./types.ts";
 
