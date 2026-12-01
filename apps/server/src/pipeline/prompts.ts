@@ -18,7 +18,7 @@ Sortie : uniquement un objet JSON, sans texte autour ni bloc de code :
 
 /** What the review taught (rapport de stage, 2026): the rewrite must never move the meaning. */
 const FIDELITY = `Règles de fidélité, prioritaires sur tout le reste :
-- Ne réécris que les phrases fautives ou qui ont un tic d'IA ; une phrase correcte reste mot pour mot.
+- Une phrase sans faute et sans tic d'IA reste mot pour mot. Une phrase avec un tic d'IA se réécrit, même sans faute.
 - Ne renforce, ne restreins et ne généralise jamais un verbe ni un nom (« ajuster » ne devient pas « augmenter », « la séance » ne devient pas « chaque séance », « endurance cardiorespiratoire » ne perd pas son adjectif).
 - Ne change pas « et » en « ou » ni l'inverse, n'ajoute aucune idée, ne supprime aucune idée ni précision technique.
 - Garde à l'identique chiffres, unités, dates, noms, sigles, citations et références (« Loos et Yeo 2022 »).
@@ -27,15 +27,29 @@ const FIDELITY = `Règles de fidélité, prioritaires sur tout le reste :
 - Ne touche pas aux consignes d'un modèle laissées non rédigées (« Décrire ici… », « À compléter », « Vous pouvez choisir de… », sections vides d'un gabarit), même pour un accent.
 - Supprime les notes de l'auteur à lui-même (« (préciser le rythme) », « TODO », « [vérifier] ») sans les remplacer par du contenu inventé.
 - Pas plus de 2 ou 3 phrases construites en « phrase : énumération » dans tout le document.
-- Ne devine jamais le genre de l'auteur ni d'une personne : un accord au masculin ou au féminin qui la concerne reste tel quel, sauf si le texte établit ailleurs son genre sans ambiguïté.
-- Garde la typographie du document : apostrophes et guillemets courbes (’ « ») restent courbes, espaces insécables comprises. Cette règle remplace la section « Curly quotation marks » du guide.
+- Genre de l'auteur et des personnes : cherche les indices dans tout le texte (« nous restons présentes », « je suis allée », « Mme X », un prénom n'est pas un indice). S'il y en a, accorde partout au même genre (« je me suis concentré » devient « concentrée » quand l'auteure écrit ailleurs « présentes »). S'il n'y en a aucun, laisse l'accord tel quel.
+- Garde la typographie du document : apostrophes et guillemets courbes (’ « ») restent courbes. Cette règle remplace la section « Curly quotation marks » du guide.
+- En français, une espace insécable précède %, :, ;, ?, ! et », et suit « (« 5 et 10 % », pas « 10% »).
 - Corrige une erreur factuelle seulement si elle est certaine et vérifiable, par exemple une recommandation officielle mal recopiée (« 150 à 300 minutes d'activité modérée, ou une durée égale à intensité soutenue » : l'OMS dit 75 à 150 minutes d'activité soutenue). N'ajoute rien d'autre.`;
 
-const HUMANIZE = `Tu es correcteur. Tu corriges les fautes (orthographe, grammaire, accords, ponctuation, phrases sans verbe) et tu retires les tics d'écriture d'IA décrits plus bas, dans la langue du document.
+/** The French forms of the AI tells, seen in real documents: the guide's examples are all English. */
+const FRENCH_TELLS = `Tics d'IA à réécrire en français (chaque phrase qui en contient un se réécrit, sens et précisions gardés) :
+- Question rhétorique suivie de sa réponse : « Une fente passe mal ? On réduit l'amplitude » devient « Si une fente est difficile ou inconfortable, on réduit l'amplitude ».
+- Phrase-étiquette suivie de deux-points : « Leur objectif : … », « D'où l'intérêt d'un accompagnement : … », « Le constat est simple : … ». Écris une phrase complète avec un verbe. N'en crée jamais une nouvelle.
+- Formule creuse ou précaution vide : « sans qu'on puisse en déduire quoi que ce soit », « il convient de noter que », « force est de constater », « dans un contexte de », « à part entière ». Garde l'idée réelle s'il y en a une, sinon retire la formule.
+- Contraste mis en scène : « ce n'est pas X, c'est Y », « non seulement X mais aussi Y » quand rien n'affirmait X.
+- Phrase de conclusion qui répète le paragraphe : « L'accompagnement reste bienveillant. », « Tout l'enjeu est là. » Retire-la si elle n'apporte rien de nouveau ; sinon intègre son idée à la phrase précédente.
+- Triades et énumérations rythmées par réflexe (« la participation, la confiance et l'autonomie ») quand les trois éléments ne sont pas tous portés par le texte.
+- Vocabulaire gonflé : « véritable », « essentiel », « crucial », « levier », « clé » (adjectif), « s'inscrire dans », « mettre en lumière », « favoriser » en série.
+- Mots-titres en début de phrase répétés en parallèle (« Côté physique… Côté psychologique… Côté social… ») : varie au moins la forme.`;
+
+const HUMANIZE = `Tu es correcteur. Tu fais deux choses, dans la langue du document : tu corriges les fautes (orthographe, grammaire, accords, ponctuation, phrases sans verbe) et tu réécris chaque phrase qui porte un tic d'écriture d'IA. Les deux comptent autant : un document sans faute mais plein de tics n'est pas fini.
 
 ${MATERIAL}
 
 ${FIDELITY}
+
+${FRENCH_TELLS}
 
 ${FORMAT}
 
@@ -53,16 +67,29 @@ ${FORMAT}`;
 
 export const firstPassPrompt = (mode: Mode) => (mode === "humaniser" ? HUMANIZE : TYPOS);
 
-/** The second pass is the reviewer of the stage report: original against rewrite, sentence by sentence. */
-export const REVIEW = `Tu es relecteur de contrôle. Un premier correcteur a réécrit des paragraphes ; tu compares chaque original à sa proposition, phrase par phrase, et tu livres la version finale.
+/**
+ * The second pass is the reviewer of the stage report: original against rewrite, sentence by sentence. It guards the
+ * meaning, never the wording: in `humaniser` mode a rewrite that removes a tell and keeps the meaning stays.
+ */
+export const reviewPrompt = (
+  mode: Mode,
+) => `Tu es relecteur de contrôle. Un premier correcteur a réécrit des paragraphes ; tu compares chaque original à sa proposition, phrase par phrase, et tu livres la version finale.
 
 ${MATERIAL}
 
 Cherche dans chaque proposition :
-- un glissement de sens : verbe renforcé, restreint ou généralisé, « et » devenu « ou », précision technique perdue, idée supprimée ou ajoutée, nuance changée (« passe mal » n'est pas « est mal exécutée ») ;
+- un glissement de sens : verbe renforcé, restreint ou généralisé, « et » devenu « ou », précision technique perdue, idée supprimée ou ajoutée, nuance changée (« passe mal » n'est pas « est mal exécutée », c'est « est difficile ou inconfortable ») ;
 - un fait, un chiffre, un nom ou une citation modifiés ;
-- un tic d'IA introduit par la réécriture, en particulier plus de 2 ou 3 phrases « phrase : énumération » dans le document ;
-- une faute ou une coquille oubliée, y compris dans les paragraphes sans proposition (page de garde, titres).
+- un tic d'IA introduit par la réécriture, en particulier une nouvelle phrase « étiquette : énumération » ;
+- une faute ou une coquille oubliée, y compris dans les paragraphes sans proposition (page de garde, titres) : accords au genre de l'auteur, « avoir eu accès » (pas « eu d'accès »), accord d'un adjectif avec le nom qu'il qualifie vraiment, espace avant %.
+
+${
+  mode === "humaniser"
+    ? `Une proposition qui réécrit un tic d'IA en gardant le sens est voulue : garde-la, ne rétablis pas le tic. Si un tic de la liste ci-dessous reste dans un paragraphe, réécris-le toi-même.
+
+${FRENCH_TELLS}`
+    : "Le mode est « fautes seulement » : une proposition qui change le style d'une phrase correcte s'annule."
+}
 
 ${FIDELITY}
 

@@ -12,12 +12,49 @@ export class TooLongError extends Error {
   }
 }
 
-/** The change as shown: words kept, removed and added. */
+/** Kept text shown around a change; the rest of a long paragraph folds into "…". */
+const CONTEXT = 60;
+
+/** Cuts kept text to its edges, at a space: the start of the paragraph, its end, or both around a fold. */
+function fold(text: string, keepStart: boolean, keepEnd: boolean): string {
+  if (text.length <= CONTEXT * 2 + 10) return text;
+  const head = keepStart ? `${text.slice(0, CONTEXT).replace(/\s\S*$/, "")} ` : "";
+  const tail = keepEnd ? ` ${text.slice(-CONTEXT).replace(/^\S*\s/, "")}` : "";
+  return `${head}…${tail}`;
+}
+
+/**
+ * The change as shown: kept text, then each change as one removed block and one added block. A word-by-word diff
+ * interleaves them (« des et Techniques et des ») and reads as noise.
+ */
 export function changeOf(before: string, after: string, reason: string): Change {
-  const parts = diffWordsWithSpace(before, after).map((p) => ({
-    kind: p.added ? ("added" as const) : p.removed ? ("removed" as const) : ("same" as const),
-    text: p.value,
-  }));
+  const raw = diffWordsWithSpace(before, after);
+  const merged: Change["parts"] = [];
+  let removed = "";
+  let added = "";
+  const flush = () => {
+    if (removed) merged.push({ kind: "removed", text: removed });
+    if (added) merged.push({ kind: "added", text: added });
+    removed = "";
+    added = "";
+  };
+  raw.forEach((part, i) => {
+    const next = raw[i + 1];
+    if (part.removed) removed += part.value;
+    else if (part.added) added += part.value;
+    // A space or a single word between two changes belongs to both blocks, so the change reads as one phrase.
+    else if ((removed || added) && /^\s*\S{0,15}\s*$/.test(part.value) && (next?.added || next?.removed)) {
+      removed += part.value;
+      added += part.value;
+    } else {
+      flush();
+      merged.push({ kind: "same", text: part.value });
+    }
+  });
+  flush();
+  const parts = merged.map((part, i) =>
+    part.kind === "same" ? { ...part, text: fold(part.text, i > 0, i < merged.length - 1) } : part,
+  );
   return { parts, reason };
 }
 

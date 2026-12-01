@@ -26,7 +26,7 @@ function Changes({ changes }: { changes: Done["changes"] }) {
                 </del>
               ) : part.kind === "added" ? (
                 // biome-ignore lint/suspicious/noArrayIndexKey: parts are fixed once received.
-                <ins key={k} className="rounded bg-added-wash px-0.5 text-added no-underline">
+                <ins key={k} className="rounded bg-added-wash px-0.5 text-added no-underline [del+&]:ms-1">
                   {part.text}
                 </ins>
               ) : (

@@ -1,7 +1,7 @@
 import type { Mode } from "@humanizer/protocol";
 import { z } from "zod";
 import { type Ask, BusyError } from "./llm.ts";
-import { firstPassPrompt, REVIEW } from "./prompts.ts";
+import { firstPassPrompt, reviewPrompt } from "./prompts.ts";
 
 /** About 4 000 tokens of text per call: long enough for context, short enough for a reply that does not wander. */
 const CHUNK_CHARS = 12_000;
@@ -139,7 +139,9 @@ export async function correct(input: {
   await mapLimited(chunks, parallel, async (chunk) => {
     const payload = chunk.map((id) => ({ id, original: paragraphs[id], proposition: proposals.get(id)?.text }));
     try {
-      const reviewed = new Map((await editsFor(ask, REVIEW, payload, new Set(chunk))).map((e) => [e.id, e]));
+      const reviewed = new Map(
+        (await editsFor(ask, reviewPrompt(mode), payload, new Set(chunk))).map((e) => [e.id, e]),
+      );
       for (const id of chunk) settle(id, reviewed.get(id) ?? proposals.get(id));
     } catch (error) {
       if (error instanceof BusyError) throw error;
