@@ -66,6 +66,16 @@ async function editsFor(ask: Ask, system: string, payload: unknown, allowed: Set
   return edits.filter((e) => allowed.has(e.id));
 }
 
+/**
+ * Models write the straight apostrophe; a paragraph typed with the curly one (’, as Word puts it in French) keeps it.
+ * A paragraph with more straight ones than curly ones is left as the model wrote it.
+ */
+export function keepApostrophes(original: string, rewrite: string): string {
+  const curly = original.split("’").length - 1;
+  const straight = original.split("'").length - 1;
+  return curly > 0 && curly >= straight ? rewrite.replace(/(\p{L})'(?=\p{L})/gu, "$1’") : rewrite;
+}
+
 /** Every call failed: better an error than a document handed back untouched as if it were fine. */
 export class UnavailableError extends Error {
   constructor() {
@@ -116,18 +126,21 @@ export async function correct(input: {
   if (chunks.length > 0 && failed === chunks.length) throw new UnavailableError();
   const text = [...paragraphs];
   const reasons = new Map<number, string>();
+  /** The reviewer's last word on a paragraph, written in the document's own apostrophes. */
+  const settle = (id: number, final: Edit | undefined) => {
+    const original = paragraphs[id] ?? "";
+    const fixed = final ? keepApostrophes(original, final.text) : original;
+    if (!final || fixed === original) return;
+    text[id] = fixed;
+    reasons.set(id, final.reason);
+  };
   done = 0;
   failed = 0;
   await mapLimited(chunks, parallel, async (chunk) => {
     const payload = chunk.map((id) => ({ id, original: paragraphs[id], proposition: proposals.get(id)?.text }));
     try {
       const reviewed = new Map((await editsFor(ask, REVIEW, payload, new Set(chunk))).map((e) => [e.id, e]));
-      for (const id of chunk) {
-        const final = reviewed.get(id) ?? proposals.get(id);
-        if (!final || final.text === paragraphs[id]) continue;
-        text[id] = final.text;
-        reasons.set(id, final.reason);
-      }
+      for (const id of chunk) settle(id, reviewed.get(id) ?? proposals.get(id));
     } catch (error) {
       if (error instanceof BusyError) throw error;
       failed += 1;

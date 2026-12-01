@@ -24,10 +24,12 @@ const FIDELITY = `Règles de fidélité, prioritaires sur tout le reste :
 - Garde à l'identique chiffres, unités, dates, noms, sigles, citations et références (« Loos et Yeo 2022 »).
 - Si une phrase est ambiguë, garde la lecture cohérente avec le reste du texte ; sinon, laisse-la.
 - Corrige aussi les coquilles hors du texte principal : page de garde, titres, intitulés.
-- Ne touche pas aux consignes d'un modèle laissées non rédigées (« Décrire ici… », « À compléter », sections vides d'un gabarit).
+- Ne touche pas aux consignes d'un modèle laissées non rédigées (« Décrire ici… », « À compléter », « Vous pouvez choisir de… », sections vides d'un gabarit), même pour un accent.
 - Supprime les notes de l'auteur à lui-même (« (préciser le rythme) », « TODO », « [vérifier] ») sans les remplacer par du contenu inventé.
 - Pas plus de 2 ou 3 phrases construites en « phrase : énumération » dans tout le document.
-- Corrige une erreur factuelle seulement si elle est certaine et vérifiable (une recommandation officielle mal recopiée), sans rien ajouter d'autre.`;
+- Ne devine jamais le genre de l'auteur ni d'une personne : un accord au masculin ou au féminin qui la concerne reste tel quel, sauf si le texte établit ailleurs son genre sans ambiguïté.
+- Garde la typographie du document : apostrophes et guillemets courbes (’ « ») restent courbes, espaces insécables comprises. Cette règle remplace la section « Curly quotation marks » du guide.
+- Corrige une erreur factuelle seulement si elle est certaine et vérifiable, par exemple une recommandation officielle mal recopiée (« 150 à 300 minutes d'activité modérée, ou une durée égale à intensité soutenue » : l'OMS dit 75 à 150 minutes d'activité soutenue). N'ajoute rien d'autre.`;
 
 const HUMANIZE = `Tu es correcteur. Tu corriges les fautes (orthographe, grammaire, accords, ponctuation, phrases sans verbe) et tu retires les tics d'écriture d'IA décrits plus bas, dans la langue du document.
 
