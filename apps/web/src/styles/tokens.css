@@ -1,0 +1,65 @@
+/*
+ * The only place raw values live (direction « iOS natif », validated mockup C). Components use them as Tailwind
+ * classes (text-ink, bg-action...) or var(--...). Contrast is measured on white (WCAG 2, 4.5:1 for text).
+ * `static` keeps every variable in the output: plain CSS and glisse read them too.
+ */
+@theme static {
+  --color-*: initial;
+
+  /* The wallpaper: apricot at the top, lilac, sky, then iOS's grouped grey. */
+  --color-wall-1: #ffe3d3;
+  --color-wall-2: #f6eefc;
+  --color-wall-3: #e4efff;
+  --color-wall-4: #f2f2f7;
+
+  --color-ink: #1c1c1e; /* 16.7:1 */
+  --color-ink-2: #5f6068; /* 6.3:1 */
+  --color-ink-3: #8e8e93; /* 3.3:1: placeholders and icons only */
+  --color-hairline: rgb(0 0 0 / 0.08);
+  --color-fill: rgb(0 0 0 / 0.06);
+  --color-on-color: #ffffff;
+
+  --color-action: #0a66d6; /* white on it 5.2:1 */
+  --color-action-deep: #0857b8;
+  --color-action-wash: #e6f0fc; /* action-deep on it 6.1:1 */
+
+  /* A change: what goes in red, what comes in green, both readable on their wash. */
+  --color-removed: #c0362c; /* 5.4:1 */
+  --color-added: #16653a; /* 6.5:1 on its wash */
+  --color-added-wash: #e2f3e8;
+  --color-danger-wash: #fdecea;
+
+  /* File badges, by kind of document. */
+  --color-kind-word: #2b5fd9;
+  --color-kind-pdf: #c8453b;
+  --color-kind-text: #6b6f78;
+  --color-kind-open: #1f8a5b;
+
+  --font-sans: "Outfit Variable", ui-rounded, system-ui, -apple-system, sans-serif;
+  --font-serif: ui-serif, "New York", Georgia, serif;
+
+  /* One type scale for the whole app. */
+  --text-xs: 0.8125rem; /* 13 */
+  --text-sm: 0.9375rem; /* 15 */
+  --text-md: 1.0625rem; /* 17 */
+  --text-lg: 1.25rem; /* 20 */
+  --text-title: 2.125rem; /* 34, iOS large title */
+
+  --radius-card: 1.5rem;
+  --radius-field: 1.25rem;
+  --radius-pill: 999px;
+
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.9) inset, 0 10px 30px -18px rgb(20 30 60 / 0.35);
+
+  --spacing-gutter: 1.125rem;
+  --container-column: 40rem;
+}
+
+:root {
+  /* glisse's accent and light theme: the app has one look, the mockup's. */
+  --lg-fill: var(--color-action);
+  --surface-glass: rgb(255 255 255 / 0.62);
+  --surface-edge: rgb(255 255 255 / 0.85);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-ui: 220ms;
+}
