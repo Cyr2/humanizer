@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createRateLimit, limitAsk } from "../src/limits.ts";
 import { chunksOf, correct, keepApostrophes, parseEdits, UnavailableError } from "../src/pipeline/correct.ts";
 import { type Ask, BusyError, createAsk, credentialsOf, type QueryFn } from "../src/pipeline/llm.ts";
-import { REVIEW } from "../src/pipeline/prompts.ts";
+
+const isReview = (system: string) => system.startsWith("Tu es relecteur");
 
 const reply = (edits: { id: number; text: string; reason?: string }[]) => JSON.stringify({ edits });
 
@@ -41,7 +42,7 @@ describe("correct", () => {
 
   it("applies the rewrite, then the reviewer's last word", async () => {
     const ask: Ask = async (system, prompt) => {
-      if (system === REVIEW) {
+      if (isReview(system)) {
         expect(JSON.parse(prompt)).toContainEqual({
           id: 0,
           original: paragraphs[0],
@@ -83,7 +84,7 @@ describe("correct", () => {
     const paragraphs = ["a".repeat(11_000), "b".repeat(11_000)];
     const ask: Ask = async (system, prompt) => {
       const ids = (JSON.parse(prompt) as { id: number }[]).map((p) => p.id);
-      if (system === REVIEW && ids.includes(1)) throw new Error("coupure");
+      if (isReview(system) && ids.includes(1)) throw new Error("coupure");
       return reply(ids.map((id) => ({ id, text: `${id} corrigé` })));
     };
     const { text } = await correct({ paragraphs, mode: "humaniser", ask });
