@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRateLimit, limitAsk } from "../src/limits.ts";
-import { chunksOf, correct, parseEdits, UnavailableError } from "../src/pipeline/correct.ts";
+import { chunksOf, correct, keepApostrophes, parseEdits, UnavailableError } from "../src/pipeline/correct.ts";
 import { type Ask, BusyError, createAsk, credentialsOf, type QueryFn } from "../src/pipeline/llm.ts";
 import { REVIEW } from "../src/pipeline/prompts.ts";
 
@@ -13,6 +13,19 @@ describe("parseEdits", () => {
 
   it("throws without JSON", () => {
     expect(() => parseEdits("désolé")).toThrow();
+  });
+});
+
+describe("keepApostrophes", () => {
+  it("puts back the curly apostrophe a paragraph was typed with", () => {
+    expect(keepApostrophes("L’endurance d’abord", "L'endurance et l'équilibre d'abord")).toBe(
+      "L’endurance et l’équilibre d’abord",
+    );
+  });
+
+  it("leaves a paragraph typed with straight apostrophes as the model wrote it", () => {
+    expect(keepApostrophes("L'endurance d'abord", "L'endurance d'abord")).toBe("L'endurance d'abord");
+    expect(keepApostrophes("Sans apostrophe", "L'idée")).toBe("L'idée");
   });
 });
 
