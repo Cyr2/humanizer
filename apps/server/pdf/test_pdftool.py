@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pymupdf
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 
 HERE = Path(__file__).resolve().parent
@@ -125,6 +126,26 @@ class ToDocx(unittest.TestCase):
         self.assertTrue(any("relevées par le client principal au cours de l'année précédente." in t for t in self.texts))
         self.assertFalse(any(t.startswith("de l'année précédente") for t in self.texts))
         self.assertTrue(any("service qualité et de mener un projet" in t and t.endswith("disponibilité.") for t in self.texts))
+
+    def body_paragraph(self, start: str):
+        return next(p for p in self.doc.paragraphs if p.text.startswith(start))
+
+    def test_body_alignment_follows_the_document(self) -> None:
+        for start in ("Ce stage m'a permis", "Les missions d'associent", "Ce rapport présente"):
+            self.assertEqual(self.body_paragraph(start).alignment, WD_ALIGN_PARAGRAPH.JUSTIFY, start)
+        for p in self.doc.paragraphs:
+            if p.style.name == "Normal" and p.text.strip():
+                self.assertNotEqual(p.alignment, WD_ALIGN_PARAGRAPH.CENTER, p.text)
+
+    def test_body_and_list_indents(self) -> None:
+        body = self.body_paragraph("Ce rapport présente").paragraph_format.left_indent or 0
+        self.assertEqual(self.body_paragraph("Ce stage m'a permis").paragraph_format.left_indent or 0, body)
+        for p in self.doc.paragraphs:
+            if p.style.name in ("List Bullet", "List Number"):
+                fmt = p.paragraph_format
+                self.assertGreater(fmt.left_indent, body, p.text)
+                self.assertLess(fmt.first_line_indent, 0, p.text)  # marker hangs left of the text
+                self.assertGreater(fmt.left_indent + fmt.first_line_indent, body, p.text)  # marker right of body text
 
     def test_lines_keep_their_spaces(self) -> None:
         self.assertTrue(any("sur la mise à jour des procédures" in t for t in self.texts))
