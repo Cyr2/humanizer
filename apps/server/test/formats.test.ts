@@ -51,6 +51,12 @@ describe("text and Markdown", () => {
     expect(text(file?.data ?? new Uint8Array())).toBe("Avant !\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\nAprès !");
   });
 
+  it("drops a paragraph the correction emptied, with its blank line", async () => {
+    const doc = await loadDocument("mail.txt", bytes("Bonjour,\n\nLe bilan.\n\nEt vous ?\n\nCordialement,"));
+    const [file] = await doc.render(["Bonjour,", "Le bilan.", "", "Cordialement,"]);
+    expect(text(file?.data ?? new Uint8Array())).toBe("Bonjour,\n\nLe bilan.\n\nCordialement,");
+  });
+
   it("reads Windows-1252 text", async () => {
     const doc = await loadDocument("vieux.txt", new Uint8Array([0x45, 0x74, 0xe9, 0x2e]));
     expect(doc.paragraphs).toEqual(["Eté."]);

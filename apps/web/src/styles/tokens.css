@@ -28,6 +28,9 @@
   --color-added: #16653a; /* 6.5:1 on its wash */
   --color-added-wash: #e2f3e8;
   --color-danger-wash: #fdecea;
+  /* An author's note kept in the text: look at it before handing the document in. */
+  --color-note: #7a4a06; /* 7.0:1 on its wash */
+  --color-note-wash: #fcf0d9;
 
   /* The live progress: a sheet of paper, lines of text, and the scanner of each pass (blue, then green). */
   --color-paper: #ffffff;

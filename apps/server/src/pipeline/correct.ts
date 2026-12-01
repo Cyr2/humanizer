@@ -6,18 +6,25 @@ import { firstPassPrompt, reviewPrompt } from "./prompts.ts";
 /** About 4 000 tokens of text per call: long enough for context, short enough for a reply that does not wander. */
 const CHUNK_CHARS = 12_000;
 
-const editsSchema = z.object({
+const replySchema = z.object({
   edits: z.array(z.object({ id: z.number().int(), text: z.string(), reason: z.string().default("") })),
+  notes: z.array(z.string()).default([]),
 });
-type Edit = z.infer<typeof editsSchema>["edits"][number];
+type Reply = z.infer<typeof replySchema>;
+type Edit = Reply["edits"][number];
 
 /** The reply's JSON object, even wrapped in a code block or a sentence. */
-export function parseEdits(reply: string): Edit[] {
+export function parseReply(reply: string): Reply {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end < start) throw new Error("Réponse sans JSON");
-  return editsSchema.parse(JSON.parse(reply.slice(start, end + 1))).edits;
+  return replySchema.parse(JSON.parse(reply.slice(start, end + 1)));
 }
+
+/** Notes an author leaves to themself, in brackets or parentheses: « (préciser le rythme) », « [à compléter] », « TODO ». */
+const NOTE =
+  /[([][^()[\]]*?(?:préciser|compléter|vérifier|todo|à faire|ajouter|insérer|citer|sourcer|reformuler)[^()[\]]*[)\]]|\bTODO\b[^.\n]*/giu;
+export const notesIn = (text: string) => [...text.matchAll(NOTE)].map((m) => m[0]);
 
 /** Groups paragraph ids into calls of at most CHUNK_CHARS (one longer paragraph goes alone). */
 export function chunksOf(paragraphs: string[], ids: number[]): number[][] {
@@ -97,19 +104,23 @@ async function editsFor(
   payload: unknown,
   allowed: Set<number>,
   watch?: Watch,
-): Promise<Edit[]> {
+): Promise<Reply> {
   const prompt = JSON.stringify(payload);
   const live = watch && watchReply(watch);
   let reply = await ask(system, prompt, live?.push);
-  let edits: Edit[];
+  let parsed: Reply;
   try {
-    edits = parseEdits(reply);
+    parsed = parseReply(reply);
   } catch {
     live?.reset();
-    reply = await ask(system, `${prompt}\n\nRéponds uniquement avec l'objet JSON {"edits":[...]}.`, live?.push);
-    edits = parseEdits(reply);
+    reply = await ask(
+      system,
+      `${prompt}\n\nRéponds uniquement avec l'objet JSON {"edits":[...],"notes":[...]}.`,
+      live?.push,
+    );
+    parsed = parseReply(reply);
   }
-  return edits.filter((e) => allowed.has(e.id));
+  return { edits: parsed.edits.filter((e) => allowed.has(e.id)), notes: parsed.notes };
 }
 
 type Pass = "reecriture" | "relecture";
@@ -158,7 +169,8 @@ export class UnavailableError extends Error {
   }
 }
 
-export type Correction = { text: string[]; reasons: Map<number, string> };
+/** `notes`: the author's notes to themself, kept in the text and listed in the summary. */
+export type Correction = { text: string[]; reasons: Map<number, string>; notes: string[] };
 /** A pass and how far it is, from 0 to 1. */
 export type Progress = (step: Pass, fraction: number) => void;
 /** A change spotted while the model writes it: shown live, the final list comes at the end. */
@@ -181,6 +193,12 @@ export async function correct(input: {
   const ids = paragraphs.flatMap((p, i) => (/\p{L}/u.test(p) ? [i] : []));
   const chunks = chunksOf(paragraphs, ids);
   const proposals = new Map<number, Edit>();
+  // The notes a pattern finds, then those the model names; a name that is not in the document is not kept.
+  const whole = paragraphs.join("\n");
+  const notes = new Set(paragraphs.flatMap(notesIn));
+  const remember = (named: string[]) => {
+    for (const note of named) if (note.trim() && whole.includes(note.trim())) notes.add(note.trim());
+  };
   const watchFor = (pass: Pass, progress: ReturnType<typeof passProgress>, chunk: number): Watch => ({
     onId: (id) => progress.at(chunk, id),
     onEdit: (id, reason) => onFound?.(pass, id, reason),
@@ -190,14 +208,15 @@ export async function correct(input: {
   await mapLimited(chunks, parallel, async (chunk) => {
     const index = chunks.indexOf(chunk);
     try {
-      const edits = await editsFor(
+      const reply = await editsFor(
         ask,
         firstPassPrompt(mode),
         chunk.map((id) => ({ id, text: paragraphs[id] })),
         new Set(chunk),
         watchFor("reecriture", rewriting, index),
       );
-      for (const edit of edits) if (edit.text !== paragraphs[edit.id]) proposals.set(edit.id, edit);
+      remember(reply.notes);
+      for (const edit of reply.edits) if (edit.text !== paragraphs[edit.id]) proposals.set(edit.id, edit);
     } catch (error) {
       if (error instanceof BusyError) throw error;
       failed += 1;
@@ -211,11 +230,18 @@ export async function correct(input: {
   if (chunks.length > 0 && failed === chunks.length) throw new UnavailableError();
   const text = [...paragraphs];
   const reasons = new Map<number, string>();
-  /** The reviewer's last word on a paragraph, written in the document's own apostrophes. */
+  /**
+   * The reviewer's last word on a paragraph, written in the document's own apostrophes. A version that lost one of the
+   * paragraph's author notes is not applied: the note matters more than the style.
+   */
   const settle = (id: number, final: Edit | undefined) => {
     const original = paragraphs[id] ?? "";
     const fixed = final ? keepApostrophes(original, final.text) : original;
     if (!final || fixed === original) return;
+    if (notesIn(original).some((note) => !fixed.includes(note))) {
+      console.warn(`Paragraphe ${id} gardé d'origine : la réécriture perdait une note de l'auteur`);
+      return;
+    }
     text[id] = fixed;
     reasons.set(id, final.reason);
   };
@@ -226,9 +252,9 @@ export async function correct(input: {
     const payload = chunk.map((id) => ({ id, original: paragraphs[id], proposition: proposals.get(id)?.text }));
     try {
       const watch = watchFor("relecture", reviewing, index);
-      const reviewed = new Map(
-        (await editsFor(ask, reviewPrompt(mode), payload, new Set(chunk), watch)).map((e) => [e.id, e]),
-      );
+      const reply = await editsFor(ask, reviewPrompt(mode), payload, new Set(chunk), watch);
+      remember(reply.notes);
+      const reviewed = new Map(reply.edits.map((e) => [e.id, e]));
       for (const id of chunk) settle(id, reviewed.get(id) ?? proposals.get(id));
     } catch (error) {
       if (error instanceof BusyError) throw error;
@@ -240,5 +266,5 @@ export async function correct(input: {
     reviewing.done(index);
   });
   if (chunks.length > 0 && failed === chunks.length) throw new UnavailableError();
-  return { text, reasons };
+  return { text, reasons, notes: [...notes] };
 }

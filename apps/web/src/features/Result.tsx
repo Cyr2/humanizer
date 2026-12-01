@@ -69,6 +69,23 @@ function CopyText({ text }: { text: string }) {
   );
 }
 
+/** The author's notes to themself: kept in the document, listed so none is forgotten before handing it in. */
+function Notes({ notes }: { notes: string[] }) {
+  if (notes.length === 0) return null;
+  return (
+    <div className="rounded-field bg-note-wash px-3.5 py-3 text-sm text-note">
+      <p className="font-semibold">
+        {notes.length > 1 ? `${notes.length} notes de l'auteur conservées` : "1 note de l'auteur conservée"}
+      </p>
+      <ul className="mt-1 flex flex-col gap-0.5">
+        {notes.map((note) => (
+          <li key={note}>« {note} »</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** A finished document: how much changed, its files, and each change with its reason. */
 export function Result({ result, celebrate = false }: { result: Done; celebrate?: boolean }) {
   const count = result.changes.length;
@@ -87,6 +104,7 @@ export function Result({ result, celebrate = false }: { result: Done; celebrate?
         </p>
       </div>
       {result.notice && <p className="text-xs text-ink-2">{result.notice}</p>}
+      <Notes notes={result.notes ?? []} />
       {result.text !== undefined ? (
         <>
           <p className="max-h-72 overflow-y-auto rounded-field bg-on-color/70 px-3.5 py-3 font-serif text-sm leading-relaxed whitespace-pre-wrap select-text">

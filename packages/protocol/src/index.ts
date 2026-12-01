@@ -44,6 +44,8 @@ export const processEventSchema = z.discriminatedUnion("type", [
     files: z.array(outputFileSchema),
     /** The whole corrected text, for pasted text: shown with a copy button. */
     text: z.string().optional(),
+    /** The author's notes to themself, kept in the text and listed for the person. Absent in older history entries. */
+    notes: z.array(z.string()).optional(),
     /** Set when the layout could not be kept (PDF, RTF): the screen says so. */
     notice: z.string().optional(),
   }),
