@@ -32,7 +32,7 @@ describe("POST /api/process", () => {
 
   it("streams the steps and the corrected pasted text", async () => {
     const response = await post(app, { mode: "humaniser", text: "Une phrase fautive.\n\nUne autre." });
-    expect(response.headers.get("content-type")).toContain("ndjson");
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
     const all = await events(response);
     expect(all.map((e) => (e.type === "step" ? e.step : e.type))).toEqual([
       "lecture",

@@ -15,6 +15,13 @@ import { processDocument, TooLongError } from "./process.ts";
 /** Errors whose message is written for the person; any other is logged and replaced by a generic sentence. */
 const SHOWN = [UnreadableError, TooLongError, BusyError, UnavailableError];
 
+/** The sentence the person reads; an unexpected error is logged and never shown as is. */
+function messageOf(error: unknown): string {
+  if (error instanceof Error && SHOWN.some((type) => error instanceof type)) return error.message;
+  console.error("Traitement en échec", error);
+  return "Ce document n'a pas pu être traité. Réessaie, ou envoie-le dans un autre format.";
+}
+
 /** Cloudflare puts the visitor's address in this header; without it (local dev), everyone is one visitor. */
 const visitorOf = (c: Context) =>
   c.req.header("cf-connecting-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0] ?? "local";
@@ -63,10 +70,16 @@ export function createApp(deps: { ask: Ask; allow: (visitor: string) => boolean;
         file instanceof File
           ? async () => loadDocument(file.name, new Uint8Array(await file.arrayBuffer()))
           : async () => loadPasted(String(text));
-      c.header("Content-Type", "application/x-ndjson; charset=utf-8");
-      c.header("Cache-Control", "no-store");
+      // NDJSON lines, typed as an event stream: Traefik's compression and Cloudflare buffer anything else until the
+      // end (measured: every step arrived at once after 29 s), and Cloudflare cuts a reply silent for 100 s.
+      c.header("Content-Type", "text/event-stream; charset=utf-8");
+      c.header("Cache-Control", "no-cache, no-transform");
+      c.header("X-Accel-Buffering", "no");
       return stream(c, async (out) => {
         const send = (event: ProcessEvent) => out.write(`${JSON.stringify(event)}\n`);
+        // A blank line now and then while the model thinks: the client skips it, the proxies see the line alive.
+        const heartbeat = setInterval(() => void out.write("\n"), 15_000);
+        out.onAbort(() => clearInterval(heartbeat));
         try {
           for await (const event of processDocument({
             load,
@@ -76,15 +89,9 @@ export function createApp(deps: { ask: Ask; allow: (visitor: string) => boolean;
           }))
             await send(event);
         } catch (error) {
-          const shown = SHOWN.some((type) => error instanceof type);
-          if (!shown) console.error("Traitement en échec", error);
-          await send({
-            type: "error",
-            message:
-              shown && error instanceof Error
-                ? error.message
-                : "Ce document n'a pas pu être traité. Réessaie, ou envoie-le dans un autre format.",
-          });
+          await send({ type: "error", message: messageOf(error) });
+        } finally {
+          clearInterval(heartbeat);
         }
       });
     },
