@@ -101,13 +101,105 @@
   background-color: var(--color-action-wash);
 }
 
-.bar-fill {
-  transition: width 400ms var(--ease-spring);
+/* Lifts toward the file being dragged, and its arrow bounces to say "let go". */
+.drop-zone {
+  transition:
+    transform 320ms var(--ease-spring),
+    box-shadow 320ms var(--ease-spring);
+}
+
+.drop-zone[data-over] {
+  transform: translateY(-4px) scale(1.01);
+  box-shadow: var(--shadow-lift);
+}
+
+.drop-zone[data-over] .drop-icon {
+  background-color: var(--color-on-color);
+  animation: drop-bounce 900ms var(--ease-spring) infinite;
+}
+
+@keyframes drop-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-7px);
+  }
+}
+
+/* The live sheet: each pass scans it in its own colour. */
+.sheet {
+  --scan: var(--color-action);
+  --scan-glow: var(--color-action-glow);
+  --scan-wash: var(--color-action-wash);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-paper);
+}
+
+.sheet[data-pass="relecture"] {
+  --scan: var(--color-review);
+  --scan-glow: var(--color-review-glow);
+  --scan-wash: var(--color-added-wash);
+}
+
+.scan-beam {
+  height: 2px;
+  background: var(--scan);
+  box-shadow: 0 0 10px 2px var(--scan-glow);
+}
+
+.scan-trail {
+  height: 2.75rem;
+  transform: translateY(-100%);
+  background: linear-gradient(to top, var(--scan-glow), transparent);
+  opacity: 0.5;
+}
+
+/* A line of text turns to its pass's colour when the model changes it. */
+.sheet-line {
+  transition: background-color 400ms var(--ease-spring);
+}
+
+/* A light sweeping over the step being filled, so a slow step still visibly works. */
+.shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, var(--color-shimmer) 50%, transparent 80%);
+  animation: shimmer 1.6s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .drop-frame,
-  .bar-fill {
+  .drop-zone,
+  .sheet-line {
     transition: none;
+  }
+
+  .drop-zone[data-over] {
+    transform: none;
+  }
+
+  .drop-zone[data-over] .drop-icon {
+    animation: none;
+  }
+
+  .shimmer::after {
+    display: none;
   }
 }

@@ -1,8 +1,8 @@
 import type { Options, query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
-/** One model call: a system prompt and a user message in, the reply's text out. */
-export type Ask = (system: string, prompt: string) => Promise<string>;
+/** One model call: a system prompt and a user message in, the reply's text out; `onText` hears it as it is written. */
+export type Ask = (system: string, prompt: string, onText?: (delta: string) => void) => Promise<string>;
 export type QueryFn = typeof sdkQuery;
 
 /** `sonnet` or `opus`; the alias follows the newest model of each family. */
@@ -61,6 +61,8 @@ function options(system: string, env: NodeJS.ProcessEnv, credential: Credential 
     settingSources: [],
     strictMcpConfig: true,
     persistSession: false,
+    // The reply as it is written: the progress follows the paragraph the model is on.
+    includePartialMessages: true,
     env: sdkEnv(env, credential),
   };
 }
@@ -98,10 +100,20 @@ function limitOf(message: unknown): LimitError | undefined {
   return accountErrorSchema.safeParse(message).success ? new LimitError() : undefined;
 }
 
-async function run(query: QueryFn, prompt: string, opts: Options): Promise<string> {
+const deltaSchema = z.object({
+  type: z.literal("stream_event"),
+  event: z.object({
+    type: z.literal("content_block_delta"),
+    delta: z.object({ type: z.literal("text_delta"), text: z.string() }),
+  }),
+});
+
+async function run(query: QueryFn, prompt: string, opts: Options, onText?: (delta: string) => void): Promise<string> {
   let limited: LimitError | undefined;
   for await (const message of query({ prompt, options: opts })) {
     limited ??= limitOf(message);
+    const delta = deltaSchema.safeParse(message);
+    if (delta.success) onText?.(delta.data.event.delta.text);
     const result = resultSchema.safeParse(message);
     if (!result.success) continue;
     if (limited) throw limited;
@@ -123,11 +135,11 @@ export function createAsk(query: QueryFn, env: NodeJS.ProcessEnv = process.env, 
   // No account: the developer machine's own Claude Code login.
   const accounts: (Credential | undefined)[] = found.length > 0 ? found : [undefined];
   const restsUntil = new Map<number, number>();
-  return async (system, prompt) => {
+  return async (system, prompt, onText) => {
     for (const [i, account] of accounts.entries()) {
       if ((restsUntil.get(i) ?? 0) > now()) continue;
       try {
-        return await run(query, prompt, options(system, env, account));
+        return await run(query, prompt, options(system, env, account), onText);
       } catch (error) {
         if (!(error instanceof LimitError)) throw error;
         const until = error.resetsAt ?? now() + PAUSE_MS;

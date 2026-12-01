@@ -33,15 +33,16 @@ const FIDELITY = `Règles de fidélité, prioritaires sur tout le reste :
 - Corrige une erreur factuelle seulement si elle est certaine et vérifiable, par exemple une recommandation officielle mal recopiée (« 150 à 300 minutes d'activité modérée, ou une durée égale à intensité soutenue » : l'OMS dit 75 à 150 minutes d'activité soutenue). N'ajoute rien d'autre.`;
 
 /** The French forms of the AI tells, seen in real documents: the guide's examples are all English. */
-const FRENCH_TELLS = `Tics d'IA à réécrire en français (chaque phrase qui en contient un se réécrit, sens et précisions gardés) :
+const FRENCH_TELLS = `Tics d'IA à réécrire en français. Réécrire un tic change la tournure, jamais le contenu : chaque idée, chaque élément d'une énumération et chaque nuance de la phrase d'origine se retrouve dans la nouvelle.
 - Question rhétorique suivie de sa réponse : « Une fente passe mal ? On réduit l'amplitude » devient « Si une fente est difficile ou inconfortable, on réduit l'amplitude ».
 - Phrase-étiquette suivie de deux-points : « Leur objectif : … », « D'où l'intérêt d'un accompagnement : … », « Le constat est simple : … ». Écris une phrase complète avec un verbe. N'en crée jamais une nouvelle.
-- Formule creuse ou précaution vide : « sans qu'on puisse en déduire quoi que ce soit », « il convient de noter que », « force est de constater », « dans un contexte de », « à part entière ». Garde l'idée réelle s'il y en a une, sinon retire la formule.
+- Formule creuse ou précaution vide : « sans qu'on puisse en déduire quoi que ce soit », « il convient de noter que », « force est de constater », « dans un contexte de », « à part entière ». Allège la formule en gardant l'idée qu'elle porte (une réserve reste une réserve).
 - Contraste mis en scène : « ce n'est pas X, c'est Y », « non seulement X mais aussi Y » quand rien n'affirmait X.
-- Phrase de conclusion qui répète le paragraphe : « L'accompagnement reste bienveillant. », « Tout l'enjeu est là. » Retire-la si elle n'apporte rien de nouveau ; sinon intègre son idée à la phrase précédente.
-- Triades et énumérations rythmées par réflexe (« la participation, la confiance et l'autonomie ») quand les trois éléments ne sont pas tous portés par le texte.
+- Phrase courte de conclusion : « L'accompagnement reste bienveillant. » Ne la supprime pas : fonds son idée dans la phrase voisine (« Ces adaptations, dans un accompagnement bienveillant, servent la participation, la confiance et l'autonomie »).
+- Triade rythmée par réflexe : garde les trois éléments, change seulement le rythme de la phrase. Ne retire jamais un élément d'une énumération.
 - Vocabulaire gonflé : « véritable », « essentiel », « crucial », « levier », « clé » (adjectif), « s'inscrire dans », « mettre en lumière », « favoriser » en série.
-- Mots-titres en début de phrase répétés en parallèle (« Côté physique… Côté psychologique… Côté social… ») : varie au moins la forme.`;
+- Repères parallèles qui annoncent un plan (« Côté physique… Côté psychologique… Côté social… ») : garde-les tous, au même endroit, sous une même forme plus écrite (« Sur le plan physique… Sur le plan psychologique… Sur le plan social… »). Ne supprime jamais un repère : le lecteur s'en sert pour suivre le plan.
+- Tournure lourde ou maladroite (« dans des mouvements quotidiens perçus comme plus faciles », « au niveau de », « le fait de ») : réécris-la plus simplement, même sens.`;
 
 const HUMANIZE = `Tu es correcteur. Tu fais deux choses, dans la langue du document : tu corriges les fautes (orthographe, grammaire, accords, ponctuation, phrases sans verbe) et tu réécris chaque phrase qui porte un tic d'écriture d'IA. Les deux comptent autant : un document sans faute mais plein de tics n'est pas fini.
 
@@ -77,7 +78,11 @@ export const reviewPrompt = (
 
 ${MATERIAL}
 
-Cherche dans chaque proposition :
+Pour chaque paragraphe, fais l'inventaire des idées de l'original : chaque affirmation, chaque élément d'une énumération (« la participation, la confiance et l'autonomie » compte trois idées), chaque réserve, chaque repère de plan (« Côté social »), chaque phrase courte (« L'accompagnement reste bienveillant »). Chacune doit se retrouver dans la version finale ; remets celle qui manque, dans la nouvelle tournure.
+
+Relis ensuite chaque version finale comme un correcteur, mot à mot : un article ou une préposition qui manque (« de l'endurance et du renforcement », pas « et renforcement ») est une faute.
+
+Cherche aussi dans chaque proposition :
 - un glissement de sens : verbe renforcé, restreint ou généralisé, « et » devenu « ou », précision technique perdue, idée supprimée ou ajoutée, nuance changée (« passe mal » n'est pas « est mal exécutée », c'est « est difficile ou inconfortable ») ;
 - un fait, un chiffre, un nom ou une citation modifiés ;
 - un tic d'IA introduit par la réécriture, en particulier une nouvelle phrase « étiquette : énumération » ;

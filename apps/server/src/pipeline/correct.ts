@@ -52,18 +52,92 @@ async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Prom
   return out;
 }
 
+/** What a reply shows while it is being written: the paragraph the model is on, and each finished edit's reason. */
+export type Watch = { onId: (id: number) => void; onEdit: (id: number, reason: string) => void };
+
+const ID = /"id"\s*:\s*(\d+)/g;
+// An edit is finished once its reason's closing quote is written. Keys come in the order FORMAT asks for.
+const FINISHED = /"id"\s*:\s*(\d+)(?:(?!"id"\s*:)[\s\S])*?"reason"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+
+/** Reads a reply as it streams in. shortcut: rescans the whole reply on each piece; fine for replies of ~15 000 chars. */
+export function watchReply(watch: Watch) {
+  let buffer = "";
+  let lastId: number | undefined;
+  let finished = 0;
+  return {
+    reset: () => {
+      buffer = "";
+      finished = 0;
+    },
+    push: (delta: string) => {
+      buffer += delta;
+      const id = [...buffer.matchAll(ID)].at(-1)?.[1];
+      if (id !== undefined && Number(id) !== lastId) {
+        lastId = Number(id);
+        watch.onId(lastId);
+      }
+      const edits = [...buffer.matchAll(FINISHED)];
+      for (const [, editId, reason] of edits.slice(finished)) {
+        try {
+          watch.onEdit(Number(editId), JSON.parse(`"${reason}"`));
+        } catch {
+          // A reason with a broken escape is only a live hint: the final JSON decides.
+        }
+      }
+      finished = edits.length;
+    },
+  };
+}
+
 /** One call, its reply read; a reply that is not the expected JSON is asked again once. */
-async function editsFor(ask: Ask, system: string, payload: unknown, allowed: Set<number>): Promise<Edit[]> {
+async function editsFor(
+  ask: Ask,
+  system: string,
+  payload: unknown,
+  allowed: Set<number>,
+  watch?: Watch,
+): Promise<Edit[]> {
   const prompt = JSON.stringify(payload);
-  let reply = await ask(system, prompt);
+  const live = watch && watchReply(watch);
+  let reply = await ask(system, prompt, live?.push);
   let edits: Edit[];
   try {
     edits = parseEdits(reply);
   } catch {
-    reply = await ask(system, `${prompt}\n\nRéponds uniquement avec l'objet JSON {"edits":[...]}.`);
+    live?.reset();
+    reply = await ask(system, `${prompt}\n\nRéponds uniquement avec l'objet JSON {"edits":[...]}.`, live?.push);
     edits = parseEdits(reply);
   }
   return edits.filter((e) => allowed.has(e.id));
+}
+
+type Pass = "reecriture" | "relecture";
+
+/**
+ * How far a pass is, from its chunks: a finished chunk counts whole, a running one by the place in it of the paragraph
+ * the model is writing about. Reports only when the whole percent changes.
+ */
+function passProgress(pass: Pass, chunks: number[][], report?: Progress) {
+  const partial = chunks.map(() => 0);
+  let last = -1;
+  const send = () => {
+    const percent = Math.floor((partial.reduce((a, b) => a + b, 0) / Math.max(chunks.length, 1)) * 100);
+    if (percent === last) return;
+    last = percent;
+    report?.(pass, percent / 100);
+  };
+  return {
+    at: (chunk: number, id: number) => {
+      const place = chunks[chunk]?.indexOf(id) ?? -1;
+      if (place < 0) return;
+      partial[chunk] = Math.max(partial[chunk] ?? 0, place / (chunks[chunk]?.length ?? 1));
+      send();
+    },
+    done: (chunk: number) => {
+      partial[chunk] = 1;
+      send();
+    },
+  };
 }
 
 /**
@@ -84,7 +158,10 @@ export class UnavailableError extends Error {
 }
 
 export type Correction = { text: string[]; reasons: Map<number, string> };
-export type Progress = (step: "reecriture" | "relecture", done: number, total: number) => void;
+/** A pass and how far it is, from 0 to 1. */
+export type Progress = (step: Pass, fraction: number) => void;
+/** A change spotted while the model writes it: shown live, the final list comes at the end. */
+export type Found = (step: Pass, id: number, reason: string) => void;
 
 /**
  * The two passes of the stage report's review, automated: a rewrite, then a reviewer who compares each original to
@@ -96,21 +173,28 @@ export async function correct(input: {
   mode: Mode;
   ask: Ask;
   onProgress?: Progress;
+  onFound?: Found;
   parallel?: number;
 }): Promise<Correction> {
-  const { paragraphs, mode, ask, onProgress, parallel = 3 } = input;
+  const { paragraphs, mode, ask, onProgress, onFound, parallel = 3 } = input;
   const ids = paragraphs.flatMap((p, i) => (/\p{L}/u.test(p) ? [i] : []));
   const chunks = chunksOf(paragraphs, ids);
   const proposals = new Map<number, Edit>();
-  let done = 0;
+  const watchFor = (pass: Pass, progress: ReturnType<typeof passProgress>, chunk: number): Watch => ({
+    onId: (id) => progress.at(chunk, id),
+    onEdit: (id, reason) => onFound?.(pass, id, reason),
+  });
   let failed = 0;
+  const rewriting = passProgress("reecriture", chunks, onProgress);
   await mapLimited(chunks, parallel, async (chunk) => {
+    const index = chunks.indexOf(chunk);
     try {
       const edits = await editsFor(
         ask,
         firstPassPrompt(mode),
         chunk.map((id) => ({ id, text: paragraphs[id] })),
         new Set(chunk),
+        watchFor("reecriture", rewriting, index),
       );
       for (const edit of edits) if (edit.text !== paragraphs[edit.id]) proposals.set(edit.id, edit);
     } catch (error) {
@@ -120,7 +204,7 @@ export async function correct(input: {
         `Réécriture d'un morceau en échec, il reste tel quel (${error instanceof Error ? error.message : error})`,
       );
     }
-    onProgress?.("reecriture", ++done, chunks.length);
+    rewriting.done(index);
   });
 
   if (chunks.length > 0 && failed === chunks.length) throw new UnavailableError();
@@ -134,13 +218,15 @@ export async function correct(input: {
     text[id] = fixed;
     reasons.set(id, final.reason);
   };
-  done = 0;
   failed = 0;
+  const reviewing = passProgress("relecture", chunks, onProgress);
   await mapLimited(chunks, parallel, async (chunk) => {
+    const index = chunks.indexOf(chunk);
     const payload = chunk.map((id) => ({ id, original: paragraphs[id], proposition: proposals.get(id)?.text }));
     try {
+      const watch = watchFor("relecture", reviewing, index);
       const reviewed = new Map(
-        (await editsFor(ask, reviewPrompt(mode), payload, new Set(chunk))).map((e) => [e.id, e]),
+        (await editsFor(ask, reviewPrompt(mode), payload, new Set(chunk), watch)).map((e) => [e.id, e]),
       );
       for (const id of chunk) settle(id, reviewed.get(id) ?? proposals.get(id));
     } catch (error) {
@@ -150,7 +236,7 @@ export async function correct(input: {
         `Relecture d'un morceau en échec, il reste d'origine (${error instanceof Error ? error.message : error})`,
       );
     }
-    onProgress?.("relecture", ++done, chunks.length);
+    reviewing.done(index);
   });
   if (chunks.length > 0 && failed === chunks.length) throw new UnavailableError();
   return { text, reasons };

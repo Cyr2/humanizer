@@ -1,9 +1,11 @@
 import { MAX_CHARS, type Mode } from "@humanizer/protocol";
 import { ClipboardPaste, Upload } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import { type DragEvent, useId, useRef, useState } from "react";
 import { ACCEPT, screen } from "../lib/files.ts";
 import { useJobs } from "../lib/jobs.ts";
 import { Button, SegmentedControl } from "../ui/controls.tsx";
+import { Appear } from "./Appear.tsx";
 import { JobCard } from "./JobCard.tsx";
 
 const MODES = [
@@ -22,7 +24,7 @@ function DropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
   return (
     <section
       aria-label="Déposer des fichiers"
-      className="surface relative flex rounded-card p-2.5"
+      className="surface drop-zone relative flex rounded-card p-2.5"
       data-over={over || undefined}
       onDragOver={(event) => {
         event.preventDefault();
@@ -33,7 +35,7 @@ function DropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
     >
       <div className="drop-frame flex flex-1 flex-col items-center justify-center gap-2.5 rounded-[1.25rem] px-5 py-8 text-center lg:py-12">
         <span
-          className="grid size-14.5 place-items-center rounded-[1.125rem] bg-action-wash text-action-deep"
+          className="drop-icon grid size-14.5 place-items-center rounded-[1.125rem] bg-action-wash text-action-deep"
           aria-hidden
         >
           <Upload size={28} strokeWidth={1.8} />
@@ -137,10 +139,17 @@ export function DropScreen() {
         </p>
       )}
       {jobs.length > 0 && (
-        <section aria-label="Documents" className="grid items-start gap-3 lg:grid-cols-2 lg:gap-5">
-          {jobs.map((job) => (
-            <JobCard key={job.id} job={job} onDismiss={() => dismiss(job.id)} />
-          ))}
+        <section
+          aria-label="Documents"
+          className={`grid items-start gap-3 lg:gap-5 ${jobs.length > 1 ? "lg:grid-cols-2" : ""}`}
+        >
+          <AnimatePresence initial={false}>
+            {jobs.map((job, index) => (
+              <Appear key={job.id} index={index}>
+                <JobCard job={job} onDismiss={() => dismiss(job.id)} />
+              </Appear>
+            ))}
+          </AnimatePresence>
         </section>
       )}
     </main>

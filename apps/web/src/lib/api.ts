@@ -48,7 +48,7 @@ export async function processDocument(
   try {
     for await (const line of linesOf(response.body)) {
       const event = processEventSchema.parse(JSON.parse(line));
-      ended ||= event.type !== "step";
+      ended ||= event.type === "done" || event.type === "error";
       onEvent(event);
     }
   } catch {

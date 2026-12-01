@@ -28,6 +28,15 @@ export type Step = z.infer<typeof stepSchema>;
 /** One line of the NDJSON stream POST /api/process answers with. */
 export const processEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("step"), step: stepSchema, progress: z.number().min(0).max(1) }),
+  /** The document is read: how many paragraphs it has, so the screen can draw them. */
+  z.object({ type: z.literal("start"), paragraphs: z.number().int() }),
+  /** A change spotted while the model writes it, by paragraph index: shown live, the `done` list is the final one. */
+  z.object({
+    type: z.literal("found"),
+    step: z.enum(["reecriture", "relecture"]),
+    id: z.number().int(),
+    reason: z.string(),
+  }),
   z.object({
     type: z.literal("done"),
     paragraphs: z.number().int(),

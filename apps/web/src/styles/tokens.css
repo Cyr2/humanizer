@@ -29,6 +29,14 @@
   --color-added-wash: #e2f3e8;
   --color-danger-wash: #fdecea;
 
+  /* The live progress: a sheet of paper, lines of text, and the scanner of each pass (blue, then green). */
+  --color-paper: #ffffff;
+  --color-line: rgb(28 28 30 / 0.13);
+  --color-action-glow: rgb(10 102 214 / 0.38);
+  --color-review: #1f9254;
+  --color-review-glow: rgb(31 146 84 / 0.38);
+  --color-shimmer: rgb(255 255 255 / 0.55);
+
   /* File badges, by kind of document. */
   --color-kind-word: #2b5fd9;
   --color-kind-pdf: #c8453b;
@@ -55,6 +63,8 @@
   --container-column: 40rem;
   /* Desktop: the drop zone and the paste field side by side, two result cards per row. */
   --container-wide: 66rem;
+  /* Desktop history: one centred column of cards. */
+  --container-read: 48rem;
 }
 
 :root {
@@ -64,4 +74,6 @@
   --surface-edge: rgb(255 255 255 / 0.85);
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --duration-ui: 220ms;
+  --shadow-lift: 0 1px 0 rgb(255 255 255 / 0.9) inset, 0 22px 40px -20px rgb(10 60 140 / 0.45);
+  --shadow-paper: 0 1px 2px rgb(20 30 60 / 0.08), 0 8px 20px -12px rgb(20 30 60 / 0.3);
 }

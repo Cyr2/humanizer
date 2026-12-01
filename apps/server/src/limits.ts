@@ -25,11 +25,11 @@ export function createRateLimit(perHour: number, now: () => number = Date.now) {
 export function limitAsk(ask: Ask, limit: number): Ask {
   let running = 0;
   const queue: (() => void)[] = [];
-  return async (system, prompt) => {
+  return async (system, prompt, onText) => {
     if (running >= limit) await new Promise<void>((resolve) => queue.push(resolve));
     running += 1;
     try {
-      return await ask(system, prompt);
+      return await ask(system, prompt, onText);
     } finally {
       running -= 1;
       queue.shift()?.();
