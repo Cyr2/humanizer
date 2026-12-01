@@ -134,6 +134,8 @@ class Analysis:
     serif_fonts: dict[str, bool] = field(default_factory=dict)
     body_top: float = 0.0
     body_bottom: float = 0.0
+    line_chars: int = 80  # characters in a full body line: longer paragraphs span several lines
+    centered: set[str] = field(default_factory=set)  # body lines really centered on the page
 
 
 def open_pdf(path: str) -> pymupdf.Document:
@@ -345,6 +347,15 @@ def analyse(doc: pymupdf.Document) -> Analysis:
     if body:
         info.body_top = min(l.bbox.y0 for l in body)
         info.body_bottom = max(l.bbox.y1 for l in body)
+    if prose:
+        lengths = sorted(len(norm(l.text)) for l in prose)
+        info.line_chars = max(20, lengths[int(len(lengths) * 0.9)])
+        left, right = min(l.bbox.x0 for l in prose), max(l.bbox.x1 for l in prose)
+        info.centered = {
+            norm(l.text)
+            for l in prose
+            if l.bbox.x0 > left + 10 and abs((l.bbox.x0 + l.bbox.x1) / 2 - (left + right) / 2) < (right - left) * 0.03
+        }
     log.debug("body %.1fpt, running %s, headings %s, notes %s", body_size, running, info.headings, notes)
     return info
 
@@ -679,6 +690,38 @@ def style_num_id(doc: DocxDocument, style_name: str) -> str | None:
     return num.get(qn("w:val")) if num is not None else None
 
 
+LIST_HANG = 357  # twips, 0.63 cm: Word's default gap between the marker and the item text
+
+
+def twips(ppr, attr: str) -> int | None:
+    """An w:ind attribute in twips, None when absent."""
+    ind = ppr.find(qn("w:ind")) if ppr is not None else None
+    value = ind.get(qn(attr)) if ind is not None else None
+    try:
+        return int(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def set_ind(ppr, **values: int | None) -> None:
+    """Set (or remove, with None) w:ind attributes in twips; python-docx keeps w:ind in schema order."""
+    ind = ppr.get_or_add_ind()
+    for name, value in values.items():
+        if value is None:
+            ind.attrib.pop(qn(f"w:{name}"), None)
+        else:
+            ind.set(qn(f"w:{name}"), str(value))
+
+
+def set_list_indent(ppr) -> None:
+    """Marker where pdf2docx put the typed marker, text one hanging indent further, as in the PDF.
+
+    Without an explicit indent the list definition puts the marker on the page margin, left of the body text.
+    """
+    marker = twips(ppr, "w:left") or 0
+    set_ind(ppr, left=marker + LIST_HANG, hanging=LIST_HANG, firstLine=None)
+
+
 def apply_lists(doc: DocxDocument) -> int:
     """Typed « • » and « 1. » paragraphs become List Bullet / List Number paragraphs without the typed marker."""
     paragraphs = [p for p in body_paragraphs(doc) if not (style_of(p) or "").startswith("Heading")]
@@ -701,7 +744,7 @@ def apply_lists(doc: DocxDocument) -> int:
         strip_prefix(p, pattern.match(ptext(p)).end())
         set_style(p, "ListBullet" if kind == "bullet" else "ListNumber")
         ppr = p.get_or_add_pPr()
-        drop(ppr, "w:ind")  # the list definition sets the hanging indent
+        set_list_indent(ppr)
         starts = kind != previous or p.getprevious() is None or p.getprevious().tag != qn("w:p")
         if starts:
             lists += 1
@@ -784,6 +827,42 @@ def join_paragraphs(doc: DocxDocument) -> int:
             continue
         p = p.getnext()
     return joined
+
+
+def dominant(values: Iterable[tuple[object, int]]) -> object | None:
+    """Most frequent value, weighted by text length."""
+    counts: Counter = Counter()
+    for value, weight in values:
+        counts[value] += weight
+    return counts.most_common(1)[0][0] if counts else None
+
+
+def alignment(p) -> str:
+    el = p.find(qn("w:pPr") + "/" + qn("w:jc"))
+    return el.get(qn("w:val")) if el is not None else "left"
+
+
+def normalize_body_layout(doc: DocxDocument, info: Analysis) -> None:
+    """pdf2docx guesses alignment and indents line by line, so body paragraphs disagree with each other.
+
+    Multi-line body paragraphs take the document's dominant alignment and are never centered; a short
+    paragraph stays centered only if its line was centered in the PDF. Left/right indents within 6 pt
+    of the dominant ones are measurement noise; a multi-line paragraph wider than the body (indent below
+    the dominant one) is a pdf2docx misreading, while a wider indent (a quotation) is kept.
+    """
+    body = [p for p in body_paragraphs(doc) if (style_of(p) or "Normal") == "Normal" and ptext(p).strip()]
+    long = [p for p in body if len(norm(ptext(p))) > info.line_chars]
+    align = dominant((alignment(p), len(ptext(p))) for p in long if alignment(p) != "center") or "left"
+    left = dominant((twips(p.find(qn("w:pPr")), "w:left") or 0, len(ptext(p))) for p in body)
+    right = dominant((twips(p.find(qn("w:pPr")), "w:right") or 0, len(ptext(p))) for p in long)
+    for p in body:
+        ppr = p.get_or_add_pPr()
+        if p in long or (alignment(p) == "center" and norm(ptext(p)) not in info.centered):
+            ppr.jc_val = WD_ALIGN_PARAGRAPH.from_xml(align)
+        for attr, target in (("left", left), ("right", right)):
+            mine = twips(ppr, f"w:{attr}") or 0
+            if target is not None and mine != target and (abs(mine - target) <= 120 or (p in long and mine < target)):
+                set_ind(ppr, **{attr: target})
 
 
 def add_field(p, instr: str) -> None:
@@ -946,6 +1025,7 @@ def to_docx(pdf_path: str, out_path: str) -> dict:
     lists = apply_lists(doc)
     merge_tables(doc)
     join_paragraphs(doc)
+    normalize_body_layout(doc, info)
     make_header_footer(doc, info)
     fix_bullet_glyphs(doc)
     normalize_fonts(doc, info.serif_fonts)

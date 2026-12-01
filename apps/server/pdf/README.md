@@ -8,6 +8,7 @@ Python side of the PDF pipeline. The Node server calls it as a subprocess, with 
    - footnotes (small text at the bottom of a page, starting with a number that is called in the body) become real Word footnotes (`word/footnotes.xml` + `w:footnoteReference`);
    - a table cut by a page break becomes one table, and a header row repeated on the continuation is dropped (it is marked as a repeating header row instead);
    - typed « • » / « 1. » paragraphs become List Bullet / List Number paragraphs, and each numbered list restarts at 1;
+   - body layout is evened out: multi-line body paragraphs take the document's dominant alignment (never centered; a short line stays centered only if it was centered in the PDF), indent noise under 6 pt snaps to the dominant body indent, and list items get an explicit hanging indent (marker where it was in the PDF, text 0.63 cm further);
    - the per-page sections are removed, and paragraphs cut by a page or line break are joined again;
    - fonts are mapped to installed complete fonts (subset prefix stripped; Calibri → Carlito, Cambria → Caladea, Arial/Helvetica → Liberation Sans, Times → Liberation Serif, Courier → Liberation Mono, others → Liberation Serif/Sans by serif-ness). Word's private-use Symbol bullets become real « • ».
 2. `check` verifies the PDF that LibreOffice exported from the corrected .docx before it goes back to the person.
