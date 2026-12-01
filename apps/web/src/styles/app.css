@@ -1,0 +1,94 @@
+@import "tailwindcss";
+@import "glisse/styles.css";
+@import "./tokens.css";
+
+@layer base {
+  html {
+    color-scheme: light;
+    background: var(--color-wall-4);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    background: linear-gradient(
+        170deg,
+        var(--color-wall-1) 0%,
+        var(--color-wall-2) 38%,
+        var(--color-wall-3) 70%,
+        var(--color-wall-4) 100%
+      )
+      no-repeat;
+    background-size: 100% 100dvh;
+  }
+
+  h1,
+  h2 {
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-action);
+    outline-offset: 3px;
+  }
+}
+
+/* Content sits on frosted glass; glisse is kept for what you touch (buttons, segmented control, tab bar). */
+@utility surface {
+  background: var(--surface-glass);
+  border: 1px solid var(--surface-edge);
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: blur(18px) saturate(1.7);
+  backdrop-filter: blur(18px) saturate(1.7);
+}
+
+/* Clear of the notch and the home indicator, with room for the floating tab bar. */
+@utility safe-area {
+  padding-top: max(1.25rem, env(safe-area-inset-top));
+  padding-right: max(var(--spacing-gutter), env(safe-area-inset-right));
+  padding-bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + 5.5rem);
+  padding-left: max(var(--spacing-gutter), env(safe-area-inset-left));
+}
+
+.tab-bar {
+  position: fixed;
+  left: 50%;
+  bottom: max(0.875rem, env(safe-area-inset-bottom));
+  translate: -50% 0;
+  z-index: 10;
+}
+
+/* The dashed frame inside the drop zone, solid and tinted while a file is dragged over it. */
+.drop-frame {
+  border: 1.5px dashed rgb(10 102 214 / 0.3);
+  transition:
+    border-color var(--duration-ui) var(--ease-spring),
+    background-color var(--duration-ui) var(--ease-spring);
+}
+
+[data-over] .drop-frame {
+  border-style: solid;
+  border-color: var(--color-action);
+  background-color: var(--color-action-wash);
+}
+
+.bar-fill {
+  transition: width 400ms var(--ease-spring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drop-frame,
+  .bar-fill {
+    transition: none;
+  }
+}

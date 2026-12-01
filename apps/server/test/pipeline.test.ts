@@ -1,0 +1,173 @@
+import { describe, expect, it, vi } from "vitest";
+import { createRateLimit, limitAsk } from "../src/limits.ts";
+import { chunksOf, correct, parseEdits, UnavailableError } from "../src/pipeline/correct.ts";
+import { type Ask, BusyError, createAsk, credentialsOf, type QueryFn } from "../src/pipeline/llm.ts";
+import { REVIEW } from "../src/pipeline/prompts.ts";
+
+const reply = (edits: { id: number; text: string; reason?: string }[]) => JSON.stringify({ edits });
+
+describe("parseEdits", () => {
+  it("reads JSON wrapped in a code block", () => {
+    expect(parseEdits('```json\n{"edits":[{"id":1,"text":"a"}]}\n```')).toEqual([{ id: 1, text: "a", reason: "" }]);
+  });
+
+  it("throws without JSON", () => {
+    expect(() => parseEdits("désolé")).toThrow();
+  });
+});
+
+describe("chunksOf", () => {
+  it("cuts by size and keeps a long paragraph alone", () => {
+    const paragraphs = ["a".repeat(5000), "b".repeat(5000), "c".repeat(20_000), "d", "e"];
+    expect(chunksOf(paragraphs, [0, 1, 2, 3, 4])).toEqual([[0, 1], [2], [3, 4]]);
+  });
+});
+
+describe("correct", () => {
+  const paragraphs = ["Une fente passe mal ?", "Phrase juste.", "", "Les élèves d'associent."];
+
+  it("applies the rewrite, then the reviewer's last word", async () => {
+    const ask: Ask = async (system, prompt) => {
+      if (system === REVIEW) {
+        expect(JSON.parse(prompt)).toContainEqual({
+          id: 0,
+          original: paragraphs[0],
+          proposition: "Si une fente est mal exécutée,",
+        });
+        return reply([
+          { id: 0, text: "Si une fente est difficile ou inconfortable,", reason: "Sens d'origine rétabli" },
+        ]);
+      }
+      return reply([
+        { id: 0, text: "Si une fente est mal exécutée,", reason: "Phrase sans verbe" },
+        { id: 3, text: "Les élèves associent.", reason: "Faute" },
+        // An id outside the document is ignored.
+        { id: 9, text: "inventé" },
+      ]);
+    };
+    const steps: string[] = [];
+    const result = await correct({ paragraphs, mode: "humaniser", ask, onProgress: (step) => steps.push(step) });
+    expect(result.text).toEqual([
+      "Si une fente est difficile ou inconfortable,",
+      "Phrase juste.",
+      "",
+      "Les élèves associent.",
+    ]);
+    expect([...result.reasons]).toEqual([
+      [0, "Sens d'origine rétabli"],
+      [3, "Faute"],
+    ]);
+    expect(steps).toEqual(["reecriture", "relecture"]);
+  });
+
+  it("asks again once when the reply is not JSON", async () => {
+    const ask = vi.fn<Ask>().mockResolvedValueOnce("Voici :").mockResolvedValue(reply([]));
+    await correct({ paragraphs, mode: "fautes", ask });
+    expect(ask).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the original of a chunk whose review fails", async () => {
+    const paragraphs = ["a".repeat(11_000), "b".repeat(11_000)];
+    const ask: Ask = async (system, prompt) => {
+      const ids = (JSON.parse(prompt) as { id: number }[]).map((p) => p.id);
+      if (system === REVIEW && ids.includes(1)) throw new Error("coupure");
+      return reply(ids.map((id) => ({ id, text: `${id} corrigé` })));
+    };
+    const { text } = await correct({ paragraphs, mode: "humaniser", ask });
+    expect(text).toEqual(["0 corrigé", paragraphs[1]]);
+  });
+
+  it("fails rather than hand back an untouched document when every call fails", async () => {
+    const ask: Ask = async () => {
+      throw new Error("hors ligne");
+    };
+    await expect(correct({ paragraphs, mode: "humaniser", ask })).rejects.toBeInstanceOf(UnavailableError);
+  });
+
+  it("stops at once when every account is busy", async () => {
+    const ask: Ask = async () => {
+      throw new BusyError();
+    };
+    await expect(correct({ paragraphs, mode: "humaniser", ask })).rejects.toBeInstanceOf(BusyError);
+  });
+});
+
+/** A fake SDK query that yields the given messages for each call, in order. */
+function fakeQuery(...runs: unknown[][]) {
+  const calls: Record<string, unknown>[] = [];
+  const query = ((params: { options: Record<string, unknown> }) => {
+    calls.push(params.options);
+    const messages = runs[calls.length - 1] ?? [];
+    return (async function* () {
+      yield* messages;
+    })();
+  }) as unknown as QueryFn;
+  return { query, calls };
+}
+
+describe("createAsk", () => {
+  const success = { type: "result", subtype: "success", result: '{"edits":[]}' };
+  const limited = [
+    { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 2000 } },
+    { type: "result", subtype: "error_during_execution", is_error: true },
+  ];
+
+  it("returns the result's text, with only the credential and system variables", async () => {
+    const { query, calls } = fakeQuery([success]);
+    const ask = createAsk(query, { CLAUDE_CODE_OAUTH_TOKEN: "t1", SECRET: "x", PATH: "/bin" });
+    expect(await ask("système", "texte")).toBe('{"edits":[]}');
+    expect(calls[0]?.env).toEqual({ PATH: "/bin", CLAUDE_CODE_OAUTH_TOKEN: "t1" });
+    expect(calls[0]?.tools).toEqual([]);
+  });
+
+  it("moves to the next account when one is at its limit, and lets it rest", async () => {
+    const { query, calls } = fakeQuery(limited, [success], [success]);
+    const ask = createAsk(query, { CLAUDE_CODE_OAUTH_TOKEN: "t1,t2" }, () => 1000);
+    await ask("s", "p");
+    await ask("s", "p");
+    expect(calls.map((c) => (c.env as Record<string, string>).CLAUDE_CODE_OAUTH_TOKEN)).toEqual(["t1", "t2", "t2"]);
+  });
+
+  it("says busy when every account is at its limit", async () => {
+    const { query } = fakeQuery(limited);
+    await expect(createAsk(query, { CLAUDE_CODE_OAUTH_TOKEN: "t1" })("s", "p")).rejects.toBeInstanceOf(BusyError);
+  });
+
+  it("throws on a failed run", async () => {
+    const { query } = fakeQuery([{ type: "result", subtype: "error_max_turns" }]);
+    await expect(createAsk(query, {})("s", "p")).rejects.toThrow(/error_max_turns/);
+  });
+
+  it("lists tokens then the API key", () => {
+    expect(credentialsOf({ CLAUDE_CODE_OAUTH_TOKEN: " a , b ", ANTHROPIC_API_KEY: "k" }).map((c) => c.value)).toEqual([
+      "a",
+      "b",
+      "k",
+    ]);
+  });
+});
+
+describe("limits", () => {
+  it("counts a visitor's documents over the last hour", () => {
+    let now = 0;
+    const allow = createRateLimit(2, () => now);
+    expect([allow("a"), allow("a"), allow("a"), allow("b")]).toEqual([true, true, false, true]);
+    now = 3_600_001;
+    expect(allow("a")).toBe(true);
+  });
+
+  it("runs at most the given number of calls at once", async () => {
+    let running = 0;
+    let most = 0;
+    const slow: Ask = async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((r) => setTimeout(r, 5));
+      running -= 1;
+      return "";
+    };
+    const ask = limitAsk(slow, 2);
+    await Promise.all([1, 2, 3, 4, 5].map(() => ask("s", "p")));
+    expect(most).toBe(2);
+  });
+});
