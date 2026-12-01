@@ -4,7 +4,8 @@ import {
   chunksOf,
   correct,
   keepApostrophes,
-  parseEdits,
+  notesIn,
+  parseReply,
   UnavailableError,
   watchReply,
 } from "../src/pipeline/correct.ts";
@@ -14,13 +15,42 @@ const isReview = (system: string) => system.startsWith("Tu es relecteur");
 
 const reply = (edits: { id: number; text: string; reason?: string }[]) => JSON.stringify({ edits });
 
-describe("parseEdits", () => {
-  it("reads JSON wrapped in a code block", () => {
-    expect(parseEdits('```json\n{"edits":[{"id":1,"text":"a"}]}\n```')).toEqual([{ id: 1, text: "a", reason: "" }]);
+describe("parseReply", () => {
+  it("reads JSON wrapped in a code block, notes optional", () => {
+    expect(parseReply('```json\n{"edits":[{"id":1,"text":"a"}]}\n```')).toEqual({
+      edits: [{ id: 1, text: "a", reason: "" }],
+      notes: [],
+    });
   });
 
   it("throws without JSON", () => {
-    expect(() => parseEdits("désolé")).toThrow();
+    expect(() => parseReply("désolé")).toThrow();
+  });
+});
+
+describe("author notes", () => {
+  it("finds notes in brackets or parentheses and TODOs, not citations", () => {
+    expect(notesIn("Un rythme soutenu (préciser le rythme), voir [1] et [à compléter]. TODO : chiffres")).toEqual([
+      "(préciser le rythme)",
+      "[à compléter]",
+      "TODO : chiffres",
+    ]);
+  });
+
+  it("keeps a paragraph whose rewrite drops a note, and lists the notes", async () => {
+    const paragraphs = ["Un rythme soutenu (préciser le rythme), avec une pente.", "Texte fautif."];
+    const ask: Ask = async (system) =>
+      isReview(system)
+        ? JSON.stringify({ edits: [], notes: ["inventée", "Texte"] })
+        : JSON.stringify({
+            edits: [
+              { id: 0, text: "Un rythme soutenu, avec une pente.", reason: "Note retirée" },
+              { id: 1, text: "Texte juste.", reason: "Faute" },
+            ],
+          });
+    const result = await correct({ paragraphs, mode: "humaniser", ask });
+    expect(result.text).toEqual([paragraphs[0], "Texte juste."]);
+    expect(result.notes).toEqual(["(préciser le rythme)", "Texte"]);
   });
 });
 

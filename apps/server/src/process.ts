@@ -100,7 +100,7 @@ export async function* processDocument(input: {
       wake = resolve;
     });
   }
-  const { text, reasons } = await correction;
+  const { text, reasons, notes } = await correction;
 
   yield { type: "step", step: "fichier", progress: 0 };
   const files = await doc.render(text);
@@ -111,6 +111,7 @@ export async function* processDocument(input: {
     type: "done",
     paragraphs: doc.paragraphs.filter((p) => /\p{L}/u.test(p)).length,
     changes,
+    notes,
     files: files.map((f) => ({ name: f.name, mime: f.mime, base64: Buffer.from(f.data).toString("base64") })),
     ...(input.pasted ? { text: new TextDecoder().decode(files[0]?.data) } : {}),
     ...(doc.notice ? { notice: doc.notice } : {}),

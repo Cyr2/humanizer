@@ -36,7 +36,13 @@ export function loadText(name: string, data: Uint8Array, extension: string): Loa
     paragraphs: editable.map((b) => b.text),
     render: async (next) => {
       const replaced = new Map(editable.map((b, i) => [b, next[i] ?? b.text]));
-      const text = blocks.map((b) => replaced.get(b) ?? b.text).join("");
+      // A paragraph the correction removed (a question to the reader) takes its blank-line separator with it.
+      const kept = blocks.filter((b, i) => {
+        const gone = (block: (typeof blocks)[number] | undefined) =>
+          block !== undefined && replaced.has(block) && replaced.get(block)?.trim() === "" && block.text.trim() !== "";
+        return !gone(b) && !(b.frozen && gone(blocks[i - 1]) && i > 1);
+      });
+      const text = kept.map((b) => replaced.get(b) ?? b.text).join("");
       return [
         {
           name: correctedName(name),
