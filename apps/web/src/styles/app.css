@@ -60,6 +60,25 @@
   padding-left: max(var(--spacing-gutter), env(safe-area-inset-left));
 }
 
+/* Its own width, never the column's: stretched, the glass ran wide while the segments stayed at the left. */
+.lg-segmented.segmented {
+  /* Half the screen at most, so it fits a 320 px phone; roomier on a desktop. */
+  --lg-tab-width: min(8.75rem, calc(50vw - 1.25rem));
+  align-self: flex-start;
+  font-size: var(--text-sm);
+}
+
+@media (min-width: 64rem) {
+  .lg-segmented.segmented {
+    --lg-tab-width: 9.5rem;
+  }
+}
+
+.lg-segmented.segmented :is(.lg-tab, .lg-tab-copy) {
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
 .tab-bar {
   position: fixed;
   left: 50%;

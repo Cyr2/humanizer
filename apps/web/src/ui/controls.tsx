@@ -21,8 +21,9 @@ export function Button({ variant = "glass", type = "button", ...props }: ButtonP
   return <GlisseButton {...props} type={type} variant={variant} size="lg" />;
 }
 
-export function SegmentedControl(props: ComponentProps<typeof GlisseSegmentedControl>) {
-  return <GlisseSegmentedControl size="lg" {...props} />;
+/** Segments wide enough for a two-word label on one line (glisse's are 84 px); see `.segmented` in app.css. */
+export function SegmentedControl({ className, ...props }: ComponentProps<typeof GlisseSegmentedControl>) {
+  return <GlisseSegmentedControl size="lg" {...props} className={["segmented", className].filter(Boolean).join(" ")} />;
 }
 
 export function TabBar({ className, ...props }: ComponentProps<typeof GlisseTabBar>) {

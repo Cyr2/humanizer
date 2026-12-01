@@ -22,7 +22,7 @@ function DropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
   return (
     <section
       aria-label="Déposer des fichiers"
-      className="surface relative rounded-card p-2.5"
+      className="surface relative flex rounded-card p-2.5"
       data-over={over || undefined}
       onDragOver={(event) => {
         event.preventDefault();
@@ -31,7 +31,7 @@ function DropZone({ onFiles }: { onFiles: (files: File[]) => void }) {
       onDragLeave={() => setOver(false)}
       onDrop={drop}
     >
-      <div className="drop-frame flex flex-col items-center gap-2.5 rounded-[1.25rem] px-5 py-8 text-center">
+      <div className="drop-frame flex flex-1 flex-col items-center justify-center gap-2.5 rounded-[1.25rem] px-5 py-8 text-center lg:py-12">
         <span
           className="grid size-14.5 place-items-center rounded-[1.125rem] bg-action-wash text-action-deep"
           aria-hidden
@@ -70,7 +70,7 @@ function PasteField({ onText }: { onText: (text: string) => void }) {
   const id = useId();
   const tooLong = text.length > MAX_CHARS;
   return (
-    <section className="surface flex flex-col gap-3 rounded-field p-3">
+    <section className="surface flex flex-col gap-3 rounded-card p-3">
       <label htmlFor={id} className="flex items-center justify-between px-1 text-sm font-medium text-ink-2">
         Ou colle ton texte
         <ClipboardPaste size={20} className="text-ink-3" aria-hidden />
@@ -81,7 +81,7 @@ function PasteField({ onText }: { onText: (text: string) => void }) {
         onChange={(event) => setText(event.target.value)}
         rows={text ? 6 : 2}
         placeholder="Un mail, un paragraphe, une lettre…"
-        className="w-full resize-y rounded-[0.875rem] bg-on-color/70 px-3 py-2.5 text-md text-ink outline-none placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-action"
+        className="w-full flex-1 resize-y rounded-[0.875rem] lg:min-h-40 bg-on-color/70 px-3 py-2.5 text-md text-ink outline-none placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-action"
       />
       {tooLong && <p className="px-1 text-xs text-removed">Ce texte dépasse 150 pages : coupe-le en plusieurs fois.</p>}
       {text.trim() && !tooLong && (
@@ -113,26 +113,31 @@ export function DropScreen() {
       );
   };
   return (
-    <main className="safe-area mx-auto flex max-w-column flex-col gap-4">
-      <header className="flex flex-col gap-1 pt-6">
-        <h1 className="text-title leading-tight font-semibold">Humanizer</h1>
-        <p className="text-sm text-ink-2">Ton texte relu et rendu naturel, sans changer ce qu'il dit.</p>
+    <main className="safe-area mx-auto flex max-w-column flex-col gap-4 lg:max-w-wide lg:gap-5">
+      <header className="flex flex-col gap-4 pt-6 lg:flex-row lg:items-end lg:justify-between lg:pt-12">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-title leading-tight font-semibold">Humanizer</h1>
+          <p className="text-sm text-ink-2">Ton texte relu et rendu naturel, sans changer ce qu'il dit.</p>
+        </div>
+        <SegmentedControl
+          aria-label="Ce qu'on corrige"
+          items={MODES}
+          value={mode}
+          onValueChange={(value) => setMode(value === "fautes" ? "fautes" : "humaniser")}
+        />
       </header>
-      <SegmentedControl
-        aria-label="Ce qu'on corrige"
-        items={MODES}
-        value={mode}
-        onValueChange={(value) => setMode(value === "fautes" ? "fautes" : "humaniser")}
-      />
-      <DropZone onFiles={onFiles} />
+      {/* Desktop: the two ways in side by side, at the same height. */}
+      <div className="grid gap-4 lg:grid-cols-2 lg:gap-5">
+        <DropZone onFiles={onFiles} />
+        <PasteField onText={(text) => add([{ text }], mode)} />
+      </div>
       {refused && (
         <p role="alert" className="rounded-field bg-danger-wash px-3.5 py-2.5 text-sm text-removed">
           {refused}
         </p>
       )}
-      <PasteField onText={(text) => add([{ text }], mode)} />
       {jobs.length > 0 && (
-        <section aria-label="Documents" className="flex flex-col gap-3">
+        <section aria-label="Documents" className="grid items-start gap-3 lg:grid-cols-2 lg:gap-5">
           {jobs.map((job) => (
             <JobCard key={job.id} job={job} onDismiss={() => dismiss(job.id)} />
           ))}

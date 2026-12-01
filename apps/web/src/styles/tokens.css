@@ -53,6 +53,8 @@
 
   --spacing-gutter: 1.125rem;
   --container-column: 40rem;
+  /* Desktop: the drop zone and the paste field side by side, two result cards per row. */
+  --container-wide: 66rem;
 }
 
 :root {
