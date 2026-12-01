@@ -71,17 +71,22 @@ export async function* processDocument(input: {
   if (chars > MAX_CHARS) throw new TooLongError(chars);
 
   // The passes report through a queue the generator drains, since a generator cannot yield from a callback.
-  const events: ProcessEvent[] = [{ type: "step", step: "reecriture", progress: 0 }];
+  const events: ProcessEvent[] = [
+    { type: "start", paragraphs: doc.paragraphs.length },
+    { type: "step", step: "reecriture", progress: 0 },
+  ];
   let wake = () => {};
   let finished = false;
+  const push = (event: ProcessEvent) => {
+    events.push(event);
+    wake();
+  };
   const correction = correct({
     paragraphs: doc.paragraphs,
     mode: input.mode,
     ask: input.ask,
-    onProgress: (step, done, total) => {
-      events.push({ type: "step", step, progress: done / total });
-      wake();
-    },
+    onProgress: (step, progress) => push({ type: "step", step, progress }),
+    onFound: (step, id, reason) => push({ type: "found", step, id, reason }),
   }).finally(() => {
     finished = true;
     wake();

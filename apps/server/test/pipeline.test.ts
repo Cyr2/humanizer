@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRateLimit, limitAsk } from "../src/limits.ts";
-import { chunksOf, correct, keepApostrophes, parseEdits, UnavailableError } from "../src/pipeline/correct.ts";
+import {
+  chunksOf,
+  correct,
+  keepApostrophes,
+  parseEdits,
+  UnavailableError,
+  watchReply,
+} from "../src/pipeline/correct.ts";
 import { type Ask, BusyError, createAsk, credentialsOf, type QueryFn } from "../src/pipeline/llm.ts";
 
 const isReview = (system: string) => system.startsWith("Tu es relecteur");
@@ -14,6 +21,22 @@ describe("parseEdits", () => {
 
   it("throws without JSON", () => {
     expect(() => parseEdits("désolé")).toThrow();
+  });
+});
+
+describe("watchReply", () => {
+  it("follows the paragraph being written and each edit once its reason is complete", () => {
+    const ids: number[] = [];
+    const edits: [number, string][] = [];
+    const live = watchReply({ onId: (id) => ids.push(id), onEdit: (id, reason) => edits.push([id, reason]) });
+    const reply =
+      '{"edits":[{"id":3,"text":"Un \\"mot\\" {ici}","reason":"Faute d\'accord"},{"id":7,"text":"Deux","reason":"Tic d\\u2019IA"}]}';
+    for (let i = 0; i < reply.length; i += 9) live.push(reply.slice(i, i + 9));
+    expect(ids).toEqual([3, 7]);
+    expect(edits).toEqual([
+      [3, "Faute d'accord"],
+      [7, "Tic d’IA"],
+    ]);
   });
 });
 
@@ -60,7 +83,14 @@ describe("correct", () => {
       ]);
     };
     const steps: string[] = [];
-    const result = await correct({ paragraphs, mode: "humaniser", ask, onProgress: (step) => steps.push(step) });
+    const result = await correct({
+      paragraphs,
+      mode: "humaniser",
+      ask,
+      onProgress: (step, fraction) => {
+        if (fraction === 1) steps.push(step);
+      },
+    });
     expect(result.text).toEqual([
       "Si une fente est difficile ou inconfortable,",
       "Phrase juste.",

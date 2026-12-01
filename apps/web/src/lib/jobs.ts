@@ -1,9 +1,13 @@
 import type { Mode, ProcessEvent, Step } from "@humanizer/protocol";
 import { create } from "zustand";
 import { processDocument } from "./api.ts";
+import { demoDocument } from "./demo.ts";
 import { remember } from "./history.ts";
+import { overall } from "./progress.ts";
 
 export type Done = Extract<ProcessEvent, { type: "done" }>;
+/** A change spotted live; `n` is its rank in the stream, a stable key. */
+export type Found = Omit<Extract<ProcessEvent, { type: "found" }>, "type"> & { n: number };
 
 export type Job = {
   id: string;
@@ -14,18 +18,13 @@ export type Job = {
   step: Step;
   /** 0 to 1 over the whole treatment. */
   progress: number;
+  /** Paragraphs in the document, once read. */
+  total?: number;
+  /** Changes spotted live, in the order the model wrote them. */
+  found?: Found[];
   result?: Done;
   error?: string;
 };
-
-/** Where each step starts and how much of the bar it fills: the two passes are the long part. */
-const SPAN: Record<Step, [number, number]> = {
-  lecture: [0, 0.05],
-  reecriture: [0.05, 0.5],
-  relecture: [0.55, 0.4],
-  fichier: [0.95, 0.05],
-};
-export const overall = (step: Step, progress: number) => SPAN[step][0] + SPAN[step][1] * progress;
 
 type Input = { file: File } | { text: string };
 type State = {
@@ -34,16 +33,28 @@ type State = {
   dismiss: (id: string) => void;
 };
 
+// Dev only (`?demo` on `pnpm dev`): fake events to look at the progress screen without the server. Gone from builds.
+const demo = import.meta.env.DEV && location.search.includes("demo");
+const run = demo ? demoDocument : processDocument;
+
 export const useJobs = create<State>((set, get) => {
-  const update = (id: string, patch: Partial<Job>) =>
-    set({ jobs: get().jobs.map((job) => (job.id === id ? { ...job, ...patch } : job)) });
+  const update = (id: string, patch: (job: Job) => Partial<Job>) =>
+    set({ jobs: get().jobs.map((job) => (job.id === id ? { ...job, ...patch(job) } : job)) });
 
   const apply = (job: Job, event: ProcessEvent) => {
     if (event.type === "step")
-      update(job.id, { status: "running", step: event.step, progress: overall(event.step, event.progress) });
-    else if (event.type === "error") update(job.id, { status: "error", error: event.message });
+      update(job.id, () => ({ status: "running", step: event.step, progress: overall(event.step, event.progress) }));
+    else if (event.type === "start") update(job.id, () => ({ status: "running", total: event.paragraphs }));
+    else if (event.type === "found")
+      update(job.id, (now) => ({
+        found: [
+          ...(now.found ?? []),
+          { step: event.step, id: event.id, reason: event.reason, n: now.found?.length ?? 0 },
+        ],
+      }));
+    else if (event.type === "error") update(job.id, () => ({ status: "error", error: event.message }));
     else {
-      update(job.id, { status: "done", progress: 1, result: event });
+      update(job.id, () => ({ status: "done", progress: 1, result: event }));
       void remember({ id: job.id, name: job.name, mode: job.mode, at: job.at, result: event });
     }
   };
@@ -64,9 +75,11 @@ export const useJobs = create<State>((set, get) => {
           progress: 0,
         };
         set({ jobs: [job, ...get().jobs] });
-        queue = queue.then(() => processDocument(input, mode, (event) => apply(job, event)));
+        queue = queue.then(() => run(input, mode, (event) => apply(job, event)));
       }
     },
     dismiss: (id) => set({ jobs: get().jobs.filter((job) => job.id !== id) }),
   };
 });
+
+if (demo) useJobs.getState().add([{ text: "démo" }], "humaniser");

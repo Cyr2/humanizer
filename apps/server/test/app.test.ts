@@ -36,6 +36,7 @@ describe("POST /api/process", () => {
     const all = await events(response);
     expect(all.map((e) => (e.type === "step" ? e.step : e.type))).toEqual([
       "lecture",
+      "start",
       "reecriture",
       "reecriture",
       "relecture",

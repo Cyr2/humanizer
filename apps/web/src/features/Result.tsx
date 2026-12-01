@@ -3,6 +3,7 @@ import { useState } from "react";
 import { download } from "../lib/files.ts";
 import type { Done } from "../lib/jobs.ts";
 import { Button } from "../ui/controls.tsx";
+import { CheckDraw, CountUp } from "./DoneMark.tsx";
 
 const SHOWN = 4;
 
@@ -69,12 +70,15 @@ function CopyText({ text }: { text: string }) {
 }
 
 /** A finished document: how much changed, its files, and each change with its reason. */
-export function Result({ result }: { result: Done }) {
+export function Result({ result, celebrate = false }: { result: Done; celebrate?: boolean }) {
   const count = result.changes.length;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center gap-3">
-        <span className="text-[1.875rem] leading-none font-semibold tabular-nums">{count}</span>
+        <CheckDraw celebrate={celebrate} />
+        <span className="text-[1.875rem] leading-none font-semibold tabular-nums">
+          <CountUp value={count} celebrate={celebrate} />
+        </span>
         <p className="text-sm leading-snug text-ink-2">
           {count === 0
             ? "Rien à corriger : le texte était déjà propre."
