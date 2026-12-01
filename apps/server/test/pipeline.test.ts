@@ -31,7 +31,8 @@ describe("watchReply", () => {
     const live = watchReply({ onId: (id) => ids.push(id), onEdit: (id, reason) => edits.push([id, reason]) });
     const reply =
       '{"edits":[{"id":3,"text":"Un \\"mot\\" {ici}","reason":"Faute d\'accord"},{"id":7,"text":"Deux","reason":"Tic d\\u2019IA"}]}';
-    for (let i = 0; i < reply.length; i += 9) live.push(reply.slice(i, i + 9));
+    // Streamed twice, as the SDK did in production: each change is still told once.
+    for (const copy of [reply, reply]) for (let i = 0; i < copy.length; i += 9) live.push(copy.slice(i, i + 9));
     expect(ids).toEqual([3, 7]);
     expect(edits).toEqual([
       [3, "Faute d'accord"],

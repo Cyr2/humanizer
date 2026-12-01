@@ -63,28 +63,29 @@ const FINISHED = /"id"\s*:\s*(\d+)(?:(?!"id"\s*:)[\s\S])*?"reason"\s*:\s*"((?:[^
 export function watchReply(watch: Watch) {
   let buffer = "";
   let lastId: number | undefined;
-  let finished = 0;
+  // The SDK may stream the same reply again (an internal retry, measured in production): one hint per paragraph.
+  const told = new Set<number>();
   return {
     reset: () => {
       buffer = "";
-      finished = 0;
     },
     push: (delta: string) => {
       buffer += delta;
       const id = [...buffer.matchAll(ID)].at(-1)?.[1];
-      if (id !== undefined && Number(id) !== lastId) {
+      // Ids come in document order; a replayed reply starting over never moves the progress back.
+      if (id !== undefined && Number(id) > (lastId ?? -1)) {
         lastId = Number(id);
         watch.onId(lastId);
       }
-      const edits = [...buffer.matchAll(FINISHED)];
-      for (const [, editId, reason] of edits.slice(finished)) {
+      for (const [, editId, reason] of buffer.matchAll(FINISHED)) {
+        if (told.has(Number(editId))) continue;
+        told.add(Number(editId));
         try {
           watch.onEdit(Number(editId), JSON.parse(`"${reason}"`));
         } catch {
           // A reason with a broken escape is only a live hint: the final JSON decides.
         }
       }
-      finished = edits.length;
     },
   };
 }
