@@ -12,7 +12,7 @@ const ask: Ask = async (_system, prompt) => {
   const edits = items
     .filter((i) => i.text?.includes("fautive"))
     .map((i) => ({ id: i.id, text: (i.text ?? "").replace("fautive", "juste"), reason: "Faute" }));
-  return JSON.stringify({ edits });
+  return JSON.stringify({ edits, clean: edits.length === 0 });
 };
 
 const events = async (response: Response): Promise<ProcessEvent[]> =>
@@ -53,6 +53,18 @@ describe("POST /api/process", () => {
     const done = (await events(await post(app, { mode: "fautes", file }))).at(-1);
     expect(done?.type === "done" && done.files[0]?.name).toBe("mot-relu.txt");
     expect(done?.type === "done" && Buffer.from(done.files[0]?.base64 ?? "", "base64").toString()).toBe("Texte juste.");
+  });
+
+  it("refuses a language it does not support, without touching the text", async () => {
+    const text = "El equipo trabajó durante tres meses en el proyecto, pero los resultados no están claros todavía.";
+    const last = (await events(await post(app, { mode: "humaniser", text }))).at(-1);
+    expect(last).toEqual({ type: "error", message: expect.stringContaining("Langue non prise en charge") });
+  });
+
+  it("answers « Le traitement a échoué » when the model sends nothing usable, never a clean text", async () => {
+    const empty = createApp({ ask: async () => "", allow: () => true });
+    const last = (await events(await post(empty, { mode: "humaniser", text: "Une phrase fautive." }))).at(-1);
+    expect(last).toEqual({ type: "error", message: "Le traitement a échoué, réessaie." });
   });
 
   it("says why a file cannot be read", async () => {

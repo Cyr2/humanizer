@@ -2,6 +2,7 @@ import { type Change, MAX_CHARS, type Mode, type ProcessEvent } from "@humanizer
 import { diffWordsWithSpace } from "diff";
 import type { Loaded } from "./formats/index.ts";
 import { correct } from "./pipeline/correct.ts";
+import { detectLanguage, UnsupportedLanguageError } from "./pipeline/language.ts";
 import type { Ask } from "./pipeline/llm.ts";
 
 export class TooLongError extends Error {
@@ -69,6 +70,9 @@ export async function* processDocument(input: {
   const doc = await input.load();
   const chars = doc.paragraphs.reduce((sum, p) => sum + p.length, 0);
   if (chars > MAX_CHARS) throw new TooLongError(chars);
+  const language = detectLanguage(doc.paragraphs.join("\n"));
+  if (!language) throw new UnsupportedLanguageError();
+  const started = Date.now();
 
   // The passes report through a queue the generator drains, since a generator cannot yield from a callback.
   const events: ProcessEvent[] = [
@@ -84,6 +88,7 @@ export async function* processDocument(input: {
   const correction = correct({
     paragraphs: doc.paragraphs,
     mode: input.mode,
+    language,
     ask: input.ask,
     onProgress: (step, progress) => push({ type: "step", step, progress }),
     onFound: (step, id, reason) => push({ type: "found", step, id, reason }),
@@ -100,7 +105,20 @@ export async function* processDocument(input: {
       wake = resolve;
     });
   }
-  const { text, reasons, notes } = await correction;
+  const { text, reasons, notes, stats } = await correction;
+  // One line per document, never its text: enough to tell a real "nothing to fix" from a failure afterwards.
+  console.info(
+    JSON.stringify({
+      traitement: "fini",
+      mode: input.mode,
+      langue: language,
+      paragraphes: doc.paragraphs.length,
+      caracteres: chars,
+      ...stats,
+      notes: notes.length,
+      ms: Date.now() - started,
+    }),
+  );
 
   yield { type: "step", step: "fichier", progress: 0 };
   const files = await doc.render(text);
