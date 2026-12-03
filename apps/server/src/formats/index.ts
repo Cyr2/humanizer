@@ -35,6 +35,12 @@ export async function loadDocument(name: string, data: Uint8Array): Promise<Load
   }
 }
 
-/** Pasted text: read as a text file, the result also shown on screen. A form sends its line breaks as \r\n. */
+/**
+ * Pasted text, read line by line so its lines and blank lines come back as they went in; the result is also shown on
+ * screen. A form sends its line breaks as \r\n; some apps paste Unicode line and paragraph separators.
+ */
+const LINE_BREAKS = new RegExp(`\r\n?|[${String.fromCharCode(0x2028, 0x2029)}]`, "g");
+const NEWLINE = String.fromCharCode(10);
+
 export const loadPasted = (text: string) =>
-  loadText("texte.txt", new TextEncoder().encode(text.replace(/\r\n/g, "\n")), "txt");
+  loadText("texte.txt", new TextEncoder().encode(text.replace(LINE_BREAKS, NEWLINE)), "txt", true);

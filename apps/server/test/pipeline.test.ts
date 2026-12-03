@@ -4,6 +4,7 @@ import {
   chunksOf,
   correct,
   keepApostrophes,
+  missingIds,
   notesIn,
   parseReply,
   UnavailableError,
@@ -13,25 +14,32 @@ import { type Ask, BusyError, createAsk, credentialsOf, type QueryFn } from "../
 
 const isReview = (system: string) => system.startsWith("Tu es relecteur");
 
-const reply = (edits: { id: number; text: string; reason?: string }[]) =>
-  JSON.stringify({ edits, clean: edits.length === 0 });
+/** The ids of the paragraphs a prompt sent (a reminder may follow the JSON after a blank line). */
+const idsIn = (prompt: string) => (JSON.parse(prompt.split("\n\n")[0] ?? "[]") as { id: number }[]).map((p) => p.id);
+
+/** A well-formed reply: the edits, every other id sent listed as unchanged. */
+const reply = (prompt: string, edits: { id: number; text: string; reason?: string }[]) =>
+  JSON.stringify({ edits, unchanged: idsIn(prompt).filter((id) => !edits.some((e) => e.id === id)) });
 
 describe("parseReply", () => {
-  it("reads JSON wrapped in a code block, notes optional", () => {
+  it("reads JSON wrapped in a code block, notes and unchanged optional", () => {
     expect(parseReply('```json\n{"edits":[{"id":1,"text":"a"}]}\n```')).toEqual({
       edits: [{ id: 1, text: "a", reason: "" }],
       notes: [],
+      unchanged: [],
     });
   });
 
   it("throws without JSON", () => {
     expect(() => parseReply("désolé")).toThrow();
   });
+});
 
-  it("takes no edits as clean only when the model says so", () => {
-    expect(() => parseReply('{"edits":[]}')).toThrow();
-    expect(() => parseReply('{"edits":[],"clean":false}')).toThrow();
-    expect(parseReply('{"edits":[],"clean":true}').edits).toEqual([]);
+describe("missingIds", () => {
+  it("names every id sent that is neither edited nor listed unchanged", () => {
+    const parsed = parseReply('{"edits":[{"id":1,"text":"a"}],"unchanged":[2]}');
+    expect(missingIds(parsed, new Set([1, 2, 3]))).toEqual([3]);
+    expect(missingIds(parseReply('{"edits":[]}'), new Set([4]))).toEqual([4]);
   });
 });
 
@@ -46,15 +54,13 @@ describe("author notes", () => {
 
   it("keeps a paragraph whose rewrite drops a note, and lists the notes", async () => {
     const paragraphs = ["Un rythme soutenu (préciser le rythme), avec une pente.", "Texte fautif."];
-    const ask: Ask = async (system) =>
+    const ask: Ask = async (system, prompt) =>
       isReview(system)
-        ? JSON.stringify({ edits: [], notes: ["inventée", "Texte"], clean: true })
-        : JSON.stringify({
-            edits: [
-              { id: 0, text: "Un rythme soutenu, avec une pente.", reason: "Note retirée" },
-              { id: 1, text: "Texte juste.", reason: "Faute" },
-            ],
-          });
+        ? JSON.stringify({ edits: [], notes: ["inventée", "Texte"], unchanged: idsIn(prompt) })
+        : reply(prompt, [
+            { id: 0, text: "Un rythme soutenu, avec une pente.", reason: "Note retirée" },
+            { id: 1, text: "Texte juste.", reason: "Faute" },
+          ]);
     const result = await correct({ paragraphs, language: "fr", mode: "humaniser", ask });
     expect(result.text).toEqual([paragraphs[0], "Texte juste."]);
     expect(result.notes).toEqual(["(préciser le rythme)", "Texte"]);
@@ -109,11 +115,11 @@ describe("correct", () => {
           original: paragraphs[0],
           proposition: "Si une fente est mal exécutée,",
         });
-        return reply([
+        return reply(prompt, [
           { id: 0, text: "Si une fente est difficile ou inconfortable,", reason: "Sens d'origine rétabli" },
         ]);
       }
-      return reply([
+      return reply(prompt, [
         { id: 0, text: "Si une fente est mal exécutée,", reason: "Phrase sans verbe" },
         { id: 3, text: "Les élèves associent.", reason: "Faute" },
         // An id outside the document is ignored.
@@ -144,7 +150,10 @@ describe("correct", () => {
   });
 
   it("asks again once when the reply is not JSON", async () => {
-    const ask = vi.fn<Ask>().mockResolvedValueOnce("Voici :").mockResolvedValue(reply([]));
+    const ask = vi
+      .fn<Ask>()
+      .mockResolvedValueOnce("Voici :")
+      .mockImplementation(async (_system, prompt) => reply(prompt, []));
     await correct({ paragraphs, language: "fr", mode: "fautes", ask });
     expect(ask).toHaveBeenCalledTimes(3);
   });
@@ -152,9 +161,12 @@ describe("correct", () => {
   it("fails the whole document when one chunk fails twice, never a half-treated text", async () => {
     const paragraphs = ["a".repeat(11_000), "b".repeat(11_000)];
     const ask: Ask = async (system, prompt) => {
-      const ids = (JSON.parse(prompt.split("\n\n")[0] ?? "[]") as { id: number }[]).map((p) => p.id);
+      const ids = idsIn(prompt);
       if (isReview(system) && ids.includes(1)) throw new Error("coupure");
-      return reply(ids.map((id) => ({ id, text: `${id} corrigé` })));
+      return reply(
+        prompt,
+        ids.map((id) => ({ id, text: `${id} corrigé` })),
+      );
     };
     await expect(correct({ paragraphs, language: "fr", mode: "humaniser", ask })).rejects.toBeInstanceOf(
       UnavailableError,
@@ -165,7 +177,9 @@ describe("correct", () => {
     const ask = vi
       .fn<Ask>()
       .mockRejectedValueOnce(new Error("coupure"))
-      .mockResolvedValue(reply([{ id: 3, text: "Les élèves associent.", reason: "Faute" }]));
+      .mockImplementation(async (_system, prompt) =>
+        reply(prompt, [{ id: 3, text: "Les élèves associent.", reason: "Faute" }]),
+      );
     const { text } = await correct({ paragraphs, language: "fr", mode: "fautes", ask });
     expect(text[3]).toBe("Les élèves associent.");
   });
@@ -177,11 +191,49 @@ describe("correct", () => {
     );
   });
 
+  it("fails when a paragraph is missing from the reply, even if the model says it read everything", async () => {
+    // Paragraph 3 is neither edited nor listed unchanged, twice in a row.
+    const ask: Ask = async () => JSON.stringify({ edits: [], unchanged: [0, 1] });
+    await expect(correct({ paragraphs, language: "fr", mode: "humaniser", ask })).rejects.toBeInstanceOf(
+      UnavailableError,
+    );
+  });
+
+  it("keeps a paragraph whose rewrite merges or splits its lines", async () => {
+    const lines = ["Ligne une\nLigne deux fautif"];
+    const ask: Ask = async (_system, prompt) =>
+      reply(prompt, [{ id: 0, text: "Ligne une ligne deux juste", reason: "Faute" }]);
+    const { text, reasons } = await correct({ paragraphs: lines, language: "fr", mode: "humaniser", ask });
+    expect(text).toEqual(lines);
+    expect(reasons.size).toBe(0);
+  });
+
+  it("never hands back an em dash, even where the model left one", async () => {
+    const cv = [
+      "Jordan Smith — Product Designer",
+      "Acme — Senior Designer",
+      "2021 – 2023",
+      "Led the redesign — a big change — of the app, see https://example.com/a—b and `a—b`.",
+    ];
+    // The model handles one separator itself and reports it: still not a change to list.
+    const ask: Ask = async (_system, prompt) =>
+      reply(prompt, [{ id: 1, text: "Acme - Senior Designer", reason: "Tiret cadratin en séparateur" }]);
+    const { text, reasons } = await correct({ paragraphs: cv, language: "en", mode: "humaniser", ask });
+    expect(text).toEqual([
+      "Jordan Smith - Product Designer",
+      "Acme - Senior Designer",
+      "2021 – 2023",
+      "Led the redesign - a big change - of the app, see https://example.com/a—b and `a—b`.",
+    ]);
+    // Not a change to report.
+    expect(reasons.size).toBe(0);
+  });
+
   it("writes the English rules into the prompts of an English text", async () => {
     const systems: string[] = [];
-    const ask: Ask = async (system) => {
+    const ask: Ask = async (system, prompt) => {
       systems.push(system);
-      return reply([]);
+      return reply(prompt, []);
     };
     await correct({ paragraphs: ["It is important to note that it works."], language: "en", mode: "humaniser", ask });
     expect(systems.every((s) => s.includes("Le document est en anglais") && s.includes("delve into"))).toBe(true);

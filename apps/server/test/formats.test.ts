@@ -62,8 +62,27 @@ describe("text and Markdown", () => {
     expect(doc.paragraphs).toEqual(["Eté."]);
   });
 
-  it("reads pasted text", async () => {
-    expect(loadPasted("Un.\n\nDeux.").paragraphs).toEqual(["Un.", "Deux."]);
+  it("reads pasted text line by line and gives back exactly its lines and blank lines", async () => {
+    const cv =
+      "Jordan Smith\r\nProduct Designer\r\n\r\n\r\nEXPERIENCE\r\nAcme Led the redesign\n\n- Shipped 12 features\n";
+    const doc = loadPasted(cv);
+    expect(doc.paragraphs).toEqual([
+      "Jordan Smith",
+      "Product Designer",
+      "",
+      "",
+      "EXPERIENCE",
+      "Acme",
+      "Led the redesign",
+      "",
+      "- Shipped 12 features",
+      "",
+    ]);
+    const next = doc.paragraphs.map((p) => p.replace("Led", "Drove"));
+    const [file] = await doc.render(next);
+    expect(text(file?.data ?? new Uint8Array())).toBe(
+      "Jordan Smith\nProduct Designer\n\n\nEXPERIENCE\nAcme\nDrove the redesign\n\n- Shipped 12 features\n",
+    );
   });
 });
 

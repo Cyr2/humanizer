@@ -99,7 +99,7 @@ export function Result({ result, celebrate = false }: { result: Done; celebrate?
         <p className="text-sm leading-snug text-ink-2">
           {count === 0
             ? "Rien à corriger : le texte était déjà propre."
-            : `${count > 1 ? "passages modifiés" : "passage modifié"} sur ${result.paragraphs} paragraphes.`}
+            : `${count > 1 ? "passages modifiés" : "passage modifié"} sur ${result.paragraphs} ${result.paragraphs > 1 ? "paragraphes" : "paragraphe"}.`}
           {!result.notice && result.files.length > 0 && !result.text && " Mise en forme identique à l'original."}
         </p>
       </div>
