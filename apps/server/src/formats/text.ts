@@ -29,8 +29,24 @@ function blocksOf(source: string): { text: string; frozen: boolean }[] {
 
 const fenceCount = (text: string) => text.match(/^\s*(```|~~~)/gm)?.length ?? 0;
 
-export function loadText(name: string, data: Uint8Array, extension: string): Loaded {
-  const blocks = blocksOf(decodeBytes(data));
+/**
+ * One block per line, the line breaks kept as frozen separators: pasted text (a CV, a mail) comes back with exactly
+ * its lines and blank lines, whatever the model does. Lines inside a ``` fence stay untouched.
+ */
+function linesOf(source: string): { text: string; frozen: boolean }[] {
+  let inFence = false;
+  return source.split(/(\n)/).map((part, i) => {
+    if (i % 2 === 1) return { text: part, frozen: true };
+    const fence = /^\s*(```|~~~)/.test(part);
+    const frozen = inFence || fence;
+    if (fence) inFence = !inFence;
+    return { text: part, frozen };
+  });
+}
+
+export function loadText(name: string, data: Uint8Array, extension: string, byLine = false): Loaded {
+  const source = decodeBytes(data);
+  const blocks = byLine ? linesOf(source) : blocksOf(source);
   const editable = blocks.filter((b) => !b.frozen);
   return {
     paragraphs: editable.map((b) => b.text),

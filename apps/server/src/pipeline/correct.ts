@@ -1,5 +1,6 @@
 import type { Mode } from "@humanizer/protocol";
 import { z } from "zod";
+import { withoutEmDashes } from "./dashes.ts";
 import type { Language } from "./language.ts";
 import { type Ask, BusyError } from "./llm.ts";
 import { firstPassPrompt, reviewPrompt } from "./prompts.ts";
@@ -10,23 +11,29 @@ const CHUNK_CHARS = 12_000;
 const replySchema = z.object({
   edits: z.array(z.object({ id: z.number().int(), text: z.string(), reason: z.string().default("") })),
   notes: z.array(z.string()).default([]),
-  /** The model's explicit word that it read everything and nothing needs changing. */
-  clean: z.boolean().optional(),
+  /** Every paragraph the model read and leaves as it is, by id. */
+  unchanged: z.array(z.number().int()).default([]),
 });
 type Reply = z.infer<typeof replySchema>;
 type Edit = Reply["edits"][number];
 
-/**
- * The reply's JSON object, even wrapped in a code block or a sentence. An empty list of edits counts only with
- * "clean": true: an empty or cut reply must never pass for a clean text.
- */
+/** The reply's JSON object, even wrapped in a code block or a sentence. */
 export function parseReply(reply: string): Reply {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end < start) throw new Error("Réponse sans JSON");
-  const parsed = replySchema.parse(JSON.parse(reply.slice(start, end + 1)));
-  if (parsed.edits.length === 0 && parsed.clean !== true) throw new Error("Aucune modification et aucune confirmation");
-  return parsed;
+  return replySchema.parse(JSON.parse(reply.slice(start, end + 1)));
+}
+
+const lineBreaks = (text: string) => (text.match(/\n/g) ?? []).length;
+
+/**
+ * Checked without AI: every id sent comes back, in "edits" or in "unchanged". A missing one means a paragraph was
+ * skipped, whatever the model says; an empty or cut reply fails here too.
+ */
+export function missingIds(reply: Reply, sent: Set<number>): number[] {
+  const back = new Set([...reply.edits.map((e) => e.id), ...reply.unchanged]);
+  return [...sent].filter((id) => !back.has(id));
 }
 
 /** Notes an author leaves to themself, in brackets or parentheses: « (préciser le rythme) », « [à compléter] », « TODO ». */
@@ -105,30 +112,30 @@ export function watchReply(watch: Watch) {
   };
 }
 
+/** A reply read and checked: valid JSON, and every id sent is in it. */
+function checkedReply(raw: string, sent: Set<number>): Reply {
+  const parsed = parseReply(raw);
+  const missing = missingIds(parsed, sent);
+  if (missing.length > 0) throw new Error(`Paragraphes absents de la réponse : ${missing.join(", ")}`);
+  return { ...parsed, edits: parsed.edits.filter((e) => sent.has(e.id)) };
+}
+
 /**
- * One call, its reply read. A failed call or a reply that is not the expected JSON (or empty without "clean": true)
+ * One call, its reply read. A failed call, a reply that is not the expected JSON, or one that leaves out a paragraph
  * is asked again once; a second failure throws, and the whole document fails rather than coming back half done.
  */
-async function editsFor(
-  ask: Ask,
-  system: string,
-  payload: unknown,
-  allowed: Set<number>,
-  watch?: Watch,
-): Promise<Reply> {
+async function editsFor(ask: Ask, system: string, payload: unknown, sent: Set<number>, watch?: Watch): Promise<Reply> {
   const prompt = JSON.stringify(payload);
   const live = watch && watchReply(watch);
-  let parsed: Reply;
   try {
-    parsed = parseReply(await ask(system, prompt, live?.push));
+    return checkedReply(await ask(system, prompt, live?.push), sent);
   } catch (error) {
     if (error instanceof BusyError) throw error;
     console.warn(`Réponse refusée, nouvel essai (${error instanceof Error ? error.message : error})`);
     live?.reset();
-    const reminder = `Réponds uniquement avec l'objet JSON {"edits":[...],"notes":[...],"clean":<true si aucune modification>}.`;
-    parsed = parseReply(await ask(system, `${prompt}\n\n${reminder}`, live?.push));
+    const reminder = `Réponds uniquement avec l'objet JSON {"edits":[...],"notes":[...],"unchanged":[...]} : chaque id reçu doit être dans "edits" ou dans "unchanged".`;
+    return checkedReply(await ask(system, `${prompt}\n\n${reminder}`, live?.push), sent);
   }
-  return { ...parsed, edits: parsed.edits.filter((e) => allowed.has(e.id)) };
 }
 
 type Pass = "reecriture" | "relecture";
@@ -260,8 +267,14 @@ export async function correct(input: {
       console.warn(`Paragraphe ${id} gardé d'origine : la réécriture perdait une note de l'auteur`);
       return;
     }
+    // The text comes back with exactly the line breaks and blank lines it went in with.
+    if (lineBreaks(fixed) !== lineBreaks(original)) {
+      console.warn(`Paragraphe ${id} gardé d'origine : la réécriture changeait les retours à la ligne`);
+      return;
+    }
     text[id] = fixed;
-    reasons.set(id, final.reason);
+    // A paragraph where only em dashes changed is not a change to report.
+    if (withoutEmDashes(fixed) !== withoutEmDashes(original)) reasons.set(id, final.reason);
   };
   const reviewing = passProgress("relecture", chunks, onProgress);
   await mapLimited(chunks, parallel, async (chunk) => {
@@ -278,7 +291,8 @@ export async function correct(input: {
   });
   if (failed > 0) throw new UnavailableError();
   return {
-    text,
+    // The em dash check runs on every paragraph, touched or not; on its own it is not a change worth listing.
+    text: text.map(withoutEmDashes),
     reasons,
     notes: [...notes],
     stats: { chunks: chunks.length, proposed: proposals.size, changed: reasons.size },

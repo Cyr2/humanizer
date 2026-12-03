@@ -12,7 +12,8 @@ const ask: Ask = async (_system, prompt) => {
   const edits = items
     .filter((i) => i.text?.includes("fautive"))
     .map((i) => ({ id: i.id, text: (i.text ?? "").replace("fautive", "juste"), reason: "Faute" }));
-  return JSON.stringify({ edits, clean: edits.length === 0 });
+  const unchanged = items.map((i) => i.id).filter((id) => !edits.some((e) => e.id === id));
+  return JSON.stringify({ edits, unchanged });
 };
 
 const events = async (response: Response): Promise<ProcessEvent[]> =>
