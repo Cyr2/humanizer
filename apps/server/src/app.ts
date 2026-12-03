@@ -9,11 +9,12 @@ import { secureHeaders } from "hono/secure-headers";
 import { stream } from "hono/streaming";
 import { loadDocument, loadPasted, UnreadableError } from "./formats/index.ts";
 import { UnavailableError } from "./pipeline/correct.ts";
+import { UnsupportedLanguageError } from "./pipeline/language.ts";
 import { type Ask, BusyError } from "./pipeline/llm.ts";
 import { processDocument, TooLongError } from "./process.ts";
 
 /** Errors whose message is written for the person; any other is logged and replaced by a generic sentence. */
-const SHOWN = [UnreadableError, TooLongError, BusyError, UnavailableError];
+const SHOWN = [UnreadableError, TooLongError, BusyError, UnavailableError, UnsupportedLanguageError];
 
 /** The sentence the person reads; an unexpected error is logged and never shown as is. */
 function messageOf(error: unknown): string {

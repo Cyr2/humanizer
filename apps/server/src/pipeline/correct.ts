@@ -1,5 +1,6 @@
 import type { Mode } from "@humanizer/protocol";
 import { z } from "zod";
+import type { Language } from "./language.ts";
 import { type Ask, BusyError } from "./llm.ts";
 import { firstPassPrompt, reviewPrompt } from "./prompts.ts";
 
@@ -9,16 +10,23 @@ const CHUNK_CHARS = 12_000;
 const replySchema = z.object({
   edits: z.array(z.object({ id: z.number().int(), text: z.string(), reason: z.string().default("") })),
   notes: z.array(z.string()).default([]),
+  /** The model's explicit word that it read everything and nothing needs changing. */
+  clean: z.boolean().optional(),
 });
 type Reply = z.infer<typeof replySchema>;
 type Edit = Reply["edits"][number];
 
-/** The reply's JSON object, even wrapped in a code block or a sentence. */
+/**
+ * The reply's JSON object, even wrapped in a code block or a sentence. An empty list of edits counts only with
+ * "clean": true: an empty or cut reply must never pass for a clean text.
+ */
 export function parseReply(reply: string): Reply {
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   if (start < 0 || end < start) throw new Error("Réponse sans JSON");
-  return replySchema.parse(JSON.parse(reply.slice(start, end + 1)));
+  const parsed = replySchema.parse(JSON.parse(reply.slice(start, end + 1)));
+  if (parsed.edits.length === 0 && parsed.clean !== true) throw new Error("Aucune modification et aucune confirmation");
+  return parsed;
 }
 
 /** Notes an author leaves to themself, in brackets or parentheses: « (préciser le rythme) », « [à compléter] », « TODO ». */
@@ -97,7 +105,10 @@ export function watchReply(watch: Watch) {
   };
 }
 
-/** One call, its reply read; a reply that is not the expected JSON is asked again once. */
+/**
+ * One call, its reply read. A failed call or a reply that is not the expected JSON (or empty without "clean": true)
+ * is asked again once; a second failure throws, and the whole document fails rather than coming back half done.
+ */
 async function editsFor(
   ask: Ask,
   system: string,
@@ -107,20 +118,17 @@ async function editsFor(
 ): Promise<Reply> {
   const prompt = JSON.stringify(payload);
   const live = watch && watchReply(watch);
-  let reply = await ask(system, prompt, live?.push);
   let parsed: Reply;
   try {
-    parsed = parseReply(reply);
-  } catch {
+    parsed = parseReply(await ask(system, prompt, live?.push));
+  } catch (error) {
+    if (error instanceof BusyError) throw error;
+    console.warn(`Réponse refusée, nouvel essai (${error instanceof Error ? error.message : error})`);
     live?.reset();
-    reply = await ask(
-      system,
-      `${prompt}\n\nRéponds uniquement avec l'objet JSON {"edits":[...],"notes":[...]}.`,
-      live?.push,
-    );
-    parsed = parseReply(reply);
+    const reminder = `Réponds uniquement avec l'objet JSON {"edits":[...],"notes":[...],"clean":<true si aucune modification>}.`;
+    parsed = parseReply(await ask(system, `${prompt}\n\n${reminder}`, live?.push));
   }
-  return { edits: parsed.edits.filter((e) => allowed.has(e.id)), notes: parsed.notes };
+  return { ...parsed, edits: parsed.edits.filter((e) => allowed.has(e.id)) };
 }
 
 type Pass = "reecriture" | "relecture";
@@ -162,15 +170,20 @@ export function keepApostrophes(original: string, rewrite: string): string {
   return curly > 0 && curly >= straight ? rewrite.replace(/(\p{L})'(?=\p{L})/gu, "$1’") : rewrite;
 }
 
-/** Every call failed: better an error than a document handed back untouched as if it were fine. */
+/**
+ * A part of the document was not treated (a call failed twice, a reply was empty or invalid). The whole document
+ * fails: "Rien à corriger" must only ever mean that every part was read and confirmed clean.
+ */
 export class UnavailableError extends Error {
   constructor() {
-    super("Le correcteur ne répond pas pour l'instant. Réessaie dans un moment.");
+    super("Le traitement a échoué, réessaie.");
   }
 }
 
+/** What happened, without the text: one log line per document. */
+export type Stats = { chunks: number; proposed: number; changed: number };
 /** `notes`: the author's notes to themself, kept in the text and listed in the summary. */
-export type Correction = { text: string[]; reasons: Map<number, string>; notes: string[] };
+export type Correction = { text: string[]; reasons: Map<number, string>; notes: string[]; stats: Stats };
 /** A pass and how far it is, from 0 to 1. */
 export type Progress = (step: Pass, fraction: number) => void;
 /** A change spotted while the model writes it: shown live, the final list comes at the end. */
@@ -178,18 +191,19 @@ export type Found = (step: Pass, id: number, reason: string) => void;
 
 /**
  * The two passes of the stage report's review, automated: a rewrite, then a reviewer who compares each original to
- * its rewrite and fixes any shift in meaning. A chunk whose review fails keeps its original text: nothing unchecked
- * reaches the person.
+ * its rewrite and fixes any shift in meaning. Any chunk that fails either pass fails the document: nothing unchecked
+ * reaches the person, and nothing untreated passes for clean.
  */
 export async function correct(input: {
   paragraphs: string[];
   mode: Mode;
+  language: Language;
   ask: Ask;
   onProgress?: Progress;
   onFound?: Found;
   parallel?: number;
 }): Promise<Correction> {
-  const { paragraphs, mode, ask, onProgress, onFound, parallel = 3 } = input;
+  const { paragraphs, mode, language, ask, onProgress, onFound, parallel = 3 } = input;
   const ids = paragraphs.flatMap((p, i) => (/\p{L}/u.test(p) ? [i] : []));
   const chunks = chunksOf(paragraphs, ids);
   const proposals = new Map<number, Edit>();
@@ -203,31 +217,35 @@ export async function correct(input: {
     onId: (id) => progress.at(chunk, id),
     onEdit: (id, reason) => onFound?.(pass, id, reason),
   });
+  /** Runs one chunk's call; a failure is logged and fails the whole document once the pass ends. */
   let failed = 0;
+  const attempt = async (pass: Pass, work: () => Promise<void>) => {
+    try {
+      await work();
+    } catch (error) {
+      if (error instanceof BusyError) throw error;
+      failed += 1;
+      console.warn(`${pass} : un morceau a échoué deux fois (${error instanceof Error ? error.message : error})`);
+    }
+  };
   const rewriting = passProgress("reecriture", chunks, onProgress);
   await mapLimited(chunks, parallel, async (chunk) => {
     const index = chunks.indexOf(chunk);
-    try {
+    await attempt("reecriture", async () => {
       const reply = await editsFor(
         ask,
-        firstPassPrompt(mode),
+        firstPassPrompt(mode, language),
         chunk.map((id) => ({ id, text: paragraphs[id] })),
         new Set(chunk),
         watchFor("reecriture", rewriting, index),
       );
       remember(reply.notes);
       for (const edit of reply.edits) if (edit.text !== paragraphs[edit.id]) proposals.set(edit.id, edit);
-    } catch (error) {
-      if (error instanceof BusyError) throw error;
-      failed += 1;
-      console.warn(
-        `Réécriture d'un morceau en échec, il reste tel quel (${error instanceof Error ? error.message : error})`,
-      );
-    }
+    });
     rewriting.done(index);
   });
 
-  if (chunks.length > 0 && failed === chunks.length) throw new UnavailableError();
+  if (failed > 0) throw new UnavailableError();
   const text = [...paragraphs];
   const reasons = new Map<number, string>();
   /**
@@ -245,26 +263,24 @@ export async function correct(input: {
     text[id] = fixed;
     reasons.set(id, final.reason);
   };
-  failed = 0;
   const reviewing = passProgress("relecture", chunks, onProgress);
   await mapLimited(chunks, parallel, async (chunk) => {
     const index = chunks.indexOf(chunk);
     const payload = chunk.map((id) => ({ id, original: paragraphs[id], proposition: proposals.get(id)?.text }));
-    try {
+    await attempt("relecture", async () => {
       const watch = watchFor("relecture", reviewing, index);
-      const reply = await editsFor(ask, reviewPrompt(mode), payload, new Set(chunk), watch);
+      const reply = await editsFor(ask, reviewPrompt(mode, language), payload, new Set(chunk), watch);
       remember(reply.notes);
       const reviewed = new Map(reply.edits.map((e) => [e.id, e]));
       for (const id of chunk) settle(id, reviewed.get(id) ?? proposals.get(id));
-    } catch (error) {
-      if (error instanceof BusyError) throw error;
-      failed += 1;
-      console.warn(
-        `Relecture d'un morceau en échec, il reste d'origine (${error instanceof Error ? error.message : error})`,
-      );
-    }
+    });
     reviewing.done(index);
   });
-  if (chunks.length > 0 && failed === chunks.length) throw new UnavailableError();
-  return { text, reasons, notes: [...notes] };
+  if (failed > 0) throw new UnavailableError();
+  return {
+    text,
+    reasons,
+    notes: [...notes],
+    stats: { chunks: chunks.length, proposed: proposals.size, changed: reasons.size },
+  };
 }

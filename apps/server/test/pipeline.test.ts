@@ -13,7 +13,8 @@ import { type Ask, BusyError, createAsk, credentialsOf, type QueryFn } from "../
 
 const isReview = (system: string) => system.startsWith("Tu es relecteur");
 
-const reply = (edits: { id: number; text: string; reason?: string }[]) => JSON.stringify({ edits });
+const reply = (edits: { id: number; text: string; reason?: string }[]) =>
+  JSON.stringify({ edits, clean: edits.length === 0 });
 
 describe("parseReply", () => {
   it("reads JSON wrapped in a code block, notes optional", () => {
@@ -25,6 +26,12 @@ describe("parseReply", () => {
 
   it("throws without JSON", () => {
     expect(() => parseReply("désolé")).toThrow();
+  });
+
+  it("takes no edits as clean only when the model says so", () => {
+    expect(() => parseReply('{"edits":[]}')).toThrow();
+    expect(() => parseReply('{"edits":[],"clean":false}')).toThrow();
+    expect(parseReply('{"edits":[],"clean":true}').edits).toEqual([]);
   });
 });
 
@@ -41,14 +48,14 @@ describe("author notes", () => {
     const paragraphs = ["Un rythme soutenu (préciser le rythme), avec une pente.", "Texte fautif."];
     const ask: Ask = async (system) =>
       isReview(system)
-        ? JSON.stringify({ edits: [], notes: ["inventée", "Texte"] })
+        ? JSON.stringify({ edits: [], notes: ["inventée", "Texte"], clean: true })
         : JSON.stringify({
             edits: [
               { id: 0, text: "Un rythme soutenu, avec une pente.", reason: "Note retirée" },
               { id: 1, text: "Texte juste.", reason: "Faute" },
             ],
           });
-    const result = await correct({ paragraphs, mode: "humaniser", ask });
+    const result = await correct({ paragraphs, language: "fr", mode: "humaniser", ask });
     expect(result.text).toEqual([paragraphs[0], "Texte juste."]);
     expect(result.notes).toEqual(["(préciser le rythme)", "Texte"]);
   });
@@ -116,6 +123,7 @@ describe("correct", () => {
     const steps: string[] = [];
     const result = await correct({
       paragraphs,
+      language: "fr",
       mode: "humaniser",
       ask,
       onProgress: (step, fraction) => {
@@ -137,33 +145,62 @@ describe("correct", () => {
 
   it("asks again once when the reply is not JSON", async () => {
     const ask = vi.fn<Ask>().mockResolvedValueOnce("Voici :").mockResolvedValue(reply([]));
-    await correct({ paragraphs, mode: "fautes", ask });
+    await correct({ paragraphs, language: "fr", mode: "fautes", ask });
     expect(ask).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps the original of a chunk whose review fails", async () => {
+  it("fails the whole document when one chunk fails twice, never a half-treated text", async () => {
     const paragraphs = ["a".repeat(11_000), "b".repeat(11_000)];
     const ask: Ask = async (system, prompt) => {
-      const ids = (JSON.parse(prompt) as { id: number }[]).map((p) => p.id);
+      const ids = (JSON.parse(prompt.split("\n\n")[0] ?? "[]") as { id: number }[]).map((p) => p.id);
       if (isReview(system) && ids.includes(1)) throw new Error("coupure");
       return reply(ids.map((id) => ({ id, text: `${id} corrigé` })));
     };
-    const { text } = await correct({ paragraphs, mode: "humaniser", ask });
-    expect(text).toEqual(["0 corrigé", paragraphs[1]]);
+    await expect(correct({ paragraphs, language: "fr", mode: "humaniser", ask })).rejects.toBeInstanceOf(
+      UnavailableError,
+    );
+  });
+
+  it("gets through a chunk that fails once", async () => {
+    const ask = vi
+      .fn<Ask>()
+      .mockRejectedValueOnce(new Error("coupure"))
+      .mockResolvedValue(reply([{ id: 3, text: "Les élèves associent.", reason: "Faute" }]));
+    const { text } = await correct({ paragraphs, language: "fr", mode: "fautes", ask });
+    expect(text[3]).toBe("Les élèves associent.");
+  });
+
+  it("never takes an empty reply for a clean text", async () => {
+    const ask: Ask = async () => JSON.stringify({ edits: [] });
+    await expect(correct({ paragraphs, language: "fr", mode: "humaniser", ask })).rejects.toBeInstanceOf(
+      UnavailableError,
+    );
+  });
+
+  it("writes the English rules into the prompts of an English text", async () => {
+    const systems: string[] = [];
+    const ask: Ask = async (system) => {
+      systems.push(system);
+      return reply([]);
+    };
+    await correct({ paragraphs: ["It is important to note that it works."], language: "en", mode: "humaniser", ask });
+    expect(systems.every((s) => s.includes("Le document est en anglais") && s.includes("delve into"))).toBe(true);
   });
 
   it("fails rather than hand back an untouched document when every call fails", async () => {
     const ask: Ask = async () => {
       throw new Error("hors ligne");
     };
-    await expect(correct({ paragraphs, mode: "humaniser", ask })).rejects.toBeInstanceOf(UnavailableError);
+    await expect(correct({ paragraphs, language: "fr", mode: "humaniser", ask })).rejects.toBeInstanceOf(
+      UnavailableError,
+    );
   });
 
   it("stops at once when every account is busy", async () => {
     const ask: Ask = async () => {
       throw new BusyError();
     };
-    await expect(correct({ paragraphs, mode: "humaniser", ask })).rejects.toBeInstanceOf(BusyError);
+    await expect(correct({ paragraphs, language: "fr", mode: "humaniser", ask })).rejects.toBeInstanceOf(BusyError);
   });
 });
 
